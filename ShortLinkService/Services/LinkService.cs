@@ -13,11 +13,13 @@ public class LinkService : IShortLinkService
     private const int DefaultCodeLength = 6;
 
     private readonly AppDbContext _dbContext;
+    private readonly IShortLinkCache _cache;
     private readonly ILogger<LinkService> _logger;
 
-    public LinkService(AppDbContext dbContext, ILogger<LinkService> logger)
+    public LinkService(AppDbContext dbContext, IShortLinkCache cache, ILogger<LinkService> logger)
     {
         _dbContext = dbContext;
+        _cache = cache;
         _logger = logger;
     }
 
@@ -143,6 +145,8 @@ public class LinkService : IShortLinkService
         _dbContext.ShortLinks.Add(entity);
         await _dbContext.SaveChangesAsync();
 
+        await _cache.SetAsync(ToCachedItem(entity));
+
         _logger.LogInformation("Đã tạo ShortLink Id={Id}, ShortCode={ShortCode} -> {OriginalUrl}", entity.Id, entity.ShortCode, entity.OriginalUrl);
 
         var response = MapToResponse(entity, baseUrl, new int[7]);
@@ -176,6 +180,8 @@ public class LinkService : IShortLinkService
             return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: $"Mã rút gọn '{shortCode}' đã được sử dụng bởi liên kết khác.", StatusCode: 409);
         }
 
+        var previousShortCode = entity.ShortCode;
+
         entity.OriginalUrl = originalUrl;
         entity.ShortCode = shortCode;
         entity.Title = string.IsNullOrWhiteSpace(request.Title) ? null : request.Title.Trim();
@@ -186,6 +192,13 @@ public class LinkService : IShortLinkService
         }
 
         await _dbContext.SaveChangesAsync();
+
+        // Xóa cache mã cũ (nếu đổi alias) và cập nhật cache cho mã mới
+        if (!string.Equals(previousShortCode, entity.ShortCode, StringComparison.OrdinalIgnoreCase))
+        {
+            await _cache.RemoveAsync(previousShortCode);
+        }
+        await _cache.SetAsync(ToCachedItem(entity));
 
         _logger.LogInformation("Đã cập nhật ShortLink Id={Id}, ShortCode={ShortCode}", entity.Id, entity.ShortCode);
 
@@ -202,6 +215,9 @@ public class LinkService : IShortLinkService
         entity.IsActive = !entity.IsActive;
         await _dbContext.SaveChangesAsync();
 
+        // Xóa cache ngay để trạng thái tạm ngưng/kích hoạt có hiệu lực tức thì
+        await _cache.RemoveAsync(entity.ShortCode);
+
         _logger.LogInformation("Đã đổi trạng thái ShortLink Id={Id} ({ShortCode}) -> IsActive={IsActive}", entity.Id, entity.ShortCode, entity.IsActive);
 
         var dailyClicksMap = await GetDailyClicksMapAsync(new List<int> { entity.Id });
@@ -213,21 +229,48 @@ public class LinkService : IShortLinkService
         var entity = await _dbContext.ShortLinks.FirstOrDefaultAsync(x => x.Id == id);
         if (entity is null) return false;
 
+        var deletedCode = entity.ShortCode;
         _dbContext.ShortLinks.Remove(entity);
         await _dbContext.SaveChangesAsync();
 
-        _logger.LogInformation("Đã xóa ShortLink Id={Id} ({ShortCode})", entity.Id, entity.ShortCode);
+        await _cache.RemoveAsync(deletedCode);
+
+        _logger.LogInformation("Đã xóa ShortLink Id={Id} ({ShortCode})", entity.Id, deletedCode);
         return true;
     }
 
     public async Task<RedirectResult> ResolveAndTrackClickAsync(string shortCode, string? ipAddress, string? userAgent, string? referer)
     {
+        // Bước 1: Kiểm tra Redis Cache trước (Cache-Aside)
+        var cached = await _cache.GetByCodeAsync(shortCode);
+        if (cached is not null)
+        {
+            if (!cached.IsActive)
+            {
+                _logger.LogWarning("Redirect bị chặn (410 Inactive - Cache): mã {ShortCode} đang tạm ngưng", shortCode);
+                return new RedirectResult(false, null, RedirectFailureReason.Inactive);
+            }
+
+            if (cached.ExpiresAt.HasValue && cached.ExpiresAt.Value < DateTime.UtcNow)
+            {
+                _logger.LogWarning("Redirect bị chặn (410 Expired - Cache): mã {ShortCode} đã hết hạn lúc {ExpiresAt}", shortCode, cached.ExpiresAt);
+                return new RedirectResult(false, null, RedirectFailureReason.Expired);
+            }
+
+            await TrackClickForCachedLinkAsync(cached.Id, ipAddress, userAgent, referer);
+            _logger.LogInformation("Redirect (Cache HIT) {ShortCode} -> {OriginalUrl} (IP={IpAddress})", cached.ShortCode, cached.OriginalUrl, ipAddress ?? "unknown");
+            return new RedirectResult(true, cached.OriginalUrl);
+        }
+
+        // Bước 2: Cache MISS -> truy vấn SQL Server rồi nạp lại vào Redis
         var entity = await _dbContext.ShortLinks.FirstOrDefaultAsync(x => x.ShortCode == shortCode);
         if (entity is null)
         {
             _logger.LogWarning("Redirect thất bại (404): không tìm thấy mã rút gọn {ShortCode}", shortCode);
             return new RedirectResult(false, null, RedirectFailureReason.NotFound);
         }
+
+        await _cache.SetAsync(ToCachedItem(entity));
 
         if (!entity.IsActive)
         {
@@ -253,10 +296,42 @@ public class LinkService : IShortLinkService
 
         await _dbContext.SaveChangesAsync();
 
-        _logger.LogInformation("Redirect {ShortCode} -> {OriginalUrl} (TotalClicks={ClickCount}, IP={IpAddress})", entity.ShortCode, entity.OriginalUrl, entity.ClickCount, ipAddress ?? "unknown");
+        _logger.LogInformation("Redirect (Cache MISS) {ShortCode} -> {OriginalUrl} (TotalClicks={ClickCount}, IP={IpAddress})", entity.ShortCode, entity.OriginalUrl, entity.ClickCount, ipAddress ?? "unknown");
 
         return new RedirectResult(true, entity.OriginalUrl);
     }
+
+    private async Task TrackClickForCachedLinkAsync(int shortLinkId, string? ipAddress, string? userAgent, string? referer)
+    {
+        if (_dbContext.Database.IsRelational())
+        {
+            await _dbContext.ShortLinks
+                .Where(x => x.Id == shortLinkId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.ClickCount, s => s.ClickCount + 1));
+        }
+        else
+        {
+            var entity = await _dbContext.ShortLinks.FirstOrDefaultAsync(x => x.Id == shortLinkId);
+            if (entity is not null)
+            {
+                entity.ClickCount += 1;
+            }
+        }
+
+        _dbContext.ClickLogs.Add(new ClickLog
+        {
+            ShortLinkId = shortLinkId,
+            ClickedAt = DateTime.UtcNow,
+            IpAddress = Truncate(ipAddress, 64),
+            UserAgent = Truncate(userAgent, 512),
+            Referer = Truncate(referer, 1024)
+        });
+
+        await _dbContext.SaveChangesAsync();
+    }
+
+    private static CachedShortLink ToCachedItem(ShortLink entity) =>
+        new(entity.Id, entity.ShortCode, entity.OriginalUrl, entity.IsActive, entity.ExpiresAt);
 
     private async Task<Dictionary<int, int[]>> GetDailyClicksMapAsync(List<int> linkIds)
     {

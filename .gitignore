@@ -1,0 +1,28 @@
+# .NET build artifacts
+bin/
+obj/
+out/
+*.user
+*.suo
+*.cache
+
+# Visual Studio / VS Code
+.vs/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+!.vscode/tasks.json
+
+# Logs (Serilog, etc.)
+logs/
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local secrets / env
+.env
+appsettings.Local.json

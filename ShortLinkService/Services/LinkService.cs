@@ -13,10 +13,12 @@ public class LinkService : IShortLinkService
     private const int DefaultCodeLength = 6;
 
     private readonly AppDbContext _dbContext;
+    private readonly ILogger<LinkService> _logger;
 
-    public LinkService(AppDbContext dbContext)
+    public LinkService(AppDbContext dbContext, ILogger<LinkService> logger)
     {
         _dbContext = dbContext;
+        _logger = logger;
     }
 
     public async Task<List<ShortLinkResponse>> GetAllAsync(string baseUrl, string? search = null, string? status = null, string? sort = null)
@@ -118,6 +120,7 @@ public class LinkService : IShortLinkService
             var exists = await _dbContext.ShortLinks.AnyAsync(x => x.ShortCode == shortCode);
             if (exists)
             {
+                _logger.LogWarning("Tạo link thất bại: mã rút gọn {ShortCode} đã tồn tại.", shortCode);
                 return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: $"Mã rút gọn '{shortCode}' đã tồn tại. Vui lòng chọn mã khác.", StatusCode: 409);
             }
         }
@@ -139,6 +142,8 @@ public class LinkService : IShortLinkService
 
         _dbContext.ShortLinks.Add(entity);
         await _dbContext.SaveChangesAsync();
+
+        _logger.LogInformation("Đã tạo ShortLink Id={Id}, ShortCode={ShortCode} -> {OriginalUrl}", entity.Id, entity.ShortCode, entity.OriginalUrl);
 
         var response = MapToResponse(entity, baseUrl, new int[7]);
         return new ServiceResult<ShortLinkResponse>(true, Data: response, StatusCode: 201);
@@ -182,6 +187,8 @@ public class LinkService : IShortLinkService
 
         await _dbContext.SaveChangesAsync();
 
+        _logger.LogInformation("Đã cập nhật ShortLink Id={Id}, ShortCode={ShortCode}", entity.Id, entity.ShortCode);
+
         var dailyClicksMap = await GetDailyClicksMapAsync(new List<int> { entity.Id });
         var response = MapToResponse(entity, baseUrl, dailyClicksMap.GetValueOrDefault(entity.Id) ?? new int[7]);
         return new ServiceResult<ShortLinkResponse>(true, Data: response, StatusCode: 200);
@@ -195,6 +202,8 @@ public class LinkService : IShortLinkService
         entity.IsActive = !entity.IsActive;
         await _dbContext.SaveChangesAsync();
 
+        _logger.LogInformation("Đã đổi trạng thái ShortLink Id={Id} ({ShortCode}) -> IsActive={IsActive}", entity.Id, entity.ShortCode, entity.IsActive);
+
         var dailyClicksMap = await GetDailyClicksMapAsync(new List<int> { entity.Id });
         return MapToResponse(entity, baseUrl, dailyClicksMap.GetValueOrDefault(entity.Id) ?? new int[7]);
     }
@@ -206,6 +215,8 @@ public class LinkService : IShortLinkService
 
         _dbContext.ShortLinks.Remove(entity);
         await _dbContext.SaveChangesAsync();
+
+        _logger.LogInformation("Đã xóa ShortLink Id={Id} ({ShortCode})", entity.Id, entity.ShortCode);
         return true;
     }
 
@@ -214,16 +225,19 @@ public class LinkService : IShortLinkService
         var entity = await _dbContext.ShortLinks.FirstOrDefaultAsync(x => x.ShortCode == shortCode);
         if (entity is null)
         {
+            _logger.LogWarning("Redirect thất bại (404): không tìm thấy mã rút gọn {ShortCode}", shortCode);
             return new RedirectResult(false, null, RedirectFailureReason.NotFound);
         }
 
         if (!entity.IsActive)
         {
+            _logger.LogWarning("Redirect bị chặn (410 Inactive): mã {ShortCode} đang tạm ngưng", shortCode);
             return new RedirectResult(false, null, RedirectFailureReason.Inactive);
         }
 
         if (entity.ExpiresAt.HasValue && entity.ExpiresAt.Value < DateTime.UtcNow)
         {
+            _logger.LogWarning("Redirect bị chặn (410 Expired): mã {ShortCode} đã hết hạn lúc {ExpiresAt}", shortCode, entity.ExpiresAt);
             return new RedirectResult(false, null, RedirectFailureReason.Expired);
         }
 
@@ -238,6 +252,8 @@ public class LinkService : IShortLinkService
         });
 
         await _dbContext.SaveChangesAsync();
+
+        _logger.LogInformation("Redirect {ShortCode} -> {OriginalUrl} (TotalClicks={ClickCount}, IP={IpAddress})", entity.ShortCode, entity.OriginalUrl, entity.ClickCount, ipAddress ?? "unknown");
 
         return new RedirectResult(true, entity.OriginalUrl);
     }

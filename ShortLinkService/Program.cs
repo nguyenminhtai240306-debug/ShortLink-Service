@@ -2,10 +2,17 @@ using FluentValidation;
 using FluentValidation.AspNetCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Models;
+using Serilog;
 using ShortLinkService.Data;
 using ShortLinkService.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// 0. Logging với Serilog (đọc cấu hình từ appsettings.json: Console + File theo ngày)
+builder.Host.UseSerilog((context, services, configuration) =>
+    configuration
+        .ReadFrom.Configuration(context.Configuration)
+        .ReadFrom.Services(services));
 
 // 1. Database (EF Core + MS SQL Server)
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -52,8 +59,13 @@ app.UseCors("AllowAll");
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
+// Ghi log gọn mỗi HTTP request (Method, Path, StatusCode, Elapsed ms)
+app.UseSerilogRequestLogging();
+
 app.UseAuthorization();
 
 app.MapControllers();
 
 app.Run();
+
+public partial class Program { }

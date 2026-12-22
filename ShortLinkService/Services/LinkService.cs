@@ -1,21 +1,16 @@
 using System.Security.Cryptography;
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using ShortLinkService.Data;
 using ShortLinkService.DTOs;
 using ShortLinkService.Entities;
+using ShortLinkService.Validators;
 
 namespace ShortLinkService.Services;
 
-public partial class LinkService : IShortLinkService
+public class LinkService : IShortLinkService
 {
     private const string Alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private const int DefaultCodeLength = 6;
-
-    private static readonly HashSet<string> ReservedCodes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "api", "swagger", "health", "metrics", "admin", "index", "index.html", "favicon.ico"
-    };
 
     private readonly AppDbContext _dbContext;
 
@@ -105,7 +100,7 @@ public partial class LinkService : IShortLinkService
     public async Task<ServiceResult<ShortLinkResponse>> CreateAsync(CreateShortLinkRequest request, string baseUrl)
     {
         var originalUrl = request.OriginalUrl.Trim();
-        if (!IsValidHttpUrl(originalUrl))
+        if (!ShortLinkValidationRules.IsValidHttpUrl(originalUrl))
         {
             return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "URL gốc không hợp lệ. URL phải bắt đầu bằng http:// hoặc https://.", StatusCode: 400);
         }
@@ -158,7 +153,7 @@ public partial class LinkService : IShortLinkService
         }
 
         var originalUrl = request.OriginalUrl.Trim();
-        if (!IsValidHttpUrl(originalUrl))
+        if (!ShortLinkValidationRules.IsValidHttpUrl(originalUrl))
         {
             return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "URL gốc không hợp lệ. URL phải bắt đầu bằng http:// hoặc https://.", StatusCode: 400);
         }
@@ -282,7 +277,7 @@ public partial class LinkService : IShortLinkService
         for (int attempt = 0; attempt < 10; attempt++)
         {
             var code = GenerateRandomCode(DefaultCodeLength);
-            if (!ReservedCodes.Contains(code) && !await _dbContext.ShortLinks.AnyAsync(x => x.ShortCode == code))
+            if (ShortLinkValidationRules.IsNotReservedCode(code) && !await _dbContext.ShortLinks.AnyAsync(x => x.ShortCode == code))
             {
                 return code;
             }
@@ -301,20 +296,14 @@ public partial class LinkService : IShortLinkService
         return new string(chars);
     }
 
-    private static bool IsValidHttpUrl(string url)
-    {
-        return Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
-               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
-    }
-
     private static string? ValidateShortCode(string code)
     {
-        if (!ShortCodeRegex().IsMatch(code))
+        if (!ShortLinkValidationRules.IsValidShortCodeFormat(code))
         {
             return "Mã rút gọn chỉ được gồm chữ cái, số, dấu gạch ngang (-) hoặc gạch dưới (_), dài từ 3 đến 40 ký tự.";
         }
 
-        if (ReservedCodes.Contains(code))
+        if (!ShortLinkValidationRules.IsNotReservedCode(code))
         {
             return $"Mã '{code}' trùng với đường dẫn hệ thống. Vui lòng chọn mã khác.";
         }
@@ -358,7 +347,4 @@ public partial class LinkService : IShortLinkService
         if (string.IsNullOrEmpty(value)) return value;
         return value.Length <= maxLength ? value : value[..maxLength];
     }
-
-    [GeneratedRegex("^[a-zA-Z0-9_-]{3,40}$")]
-    private static partial Regex ShortCodeRegex();
 }

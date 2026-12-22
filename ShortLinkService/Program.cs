@@ -18,7 +18,8 @@ builder.Host.UseSerilog((context, services, configuration) =>
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-// 2. Đăng ký Service xử lý nghiệp vụ
+// 2. Đăng ký Redis Cache (fallback an toàn nếu chưa bật Redis) & Service nghiệp vụ
+builder.Services.AddSingleton<IShortLinkCache, RedisShortLinkCache>();
 builder.Services.AddScoped<IShortLinkService, LinkService>();
 
 // 3. CORS (cho phép Frontend gọi API thuận tiện khi phát triển)

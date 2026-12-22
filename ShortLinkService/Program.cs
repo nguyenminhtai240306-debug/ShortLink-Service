@@ -44,6 +44,10 @@ if (app.Environment.IsDevelopment())
 
 app.UseCors("AllowAll");
 
+// Phục vụ giao diện Frontend tại wwwroot/index.html
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.UseAuthorization();
 
 app.MapControllers();

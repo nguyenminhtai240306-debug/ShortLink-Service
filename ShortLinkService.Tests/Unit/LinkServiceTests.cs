@@ -159,4 +159,107 @@ public class LinkServiceTests
         Assert.False(result.Success);
         Assert.Equal(RedirectFailureReason.Expired, result.Reason);
     }
+
+    [Fact]
+    public async Task CreateAsync_DuplicateShortCode_Returns409WithUniqueSuggestedCode()
+    {
+        var (service, db, _) = CreateSut();
+        await using var _ = db;
+
+        await service.CreateAsync(new CreateShortLinkRequest
+        {
+            OriginalUrl = "https://example.com/same-url",
+            ShortCode = "sale"
+        }, "http://localhost:5022");
+
+        var duplicate = await service.CreateAsync(new CreateShortLinkRequest
+        {
+            OriginalUrl = "https://example.com/same-url",
+            ShortCode = "sale"
+        }, "http://localhost:5022");
+
+        Assert.False(duplicate.Success);
+        Assert.Equal(409, duplicate.StatusCode);
+        Assert.Equal("sale-2", duplicate.SuggestedShortCode);
+
+        // Dùng mã gợi ý với cùng URL gốc -> tạo thành công 201 (cho phép trùng URL gốc)
+        var createdWithSuggested = await service.CreateAsync(new CreateShortLinkRequest
+        {
+            OriginalUrl = "https://example.com/same-url",
+            ShortCode = duplicate.SuggestedShortCode
+        }, "http://localhost:5022");
+
+        Assert.True(createdWithSuggested.Success);
+        Assert.Equal(201, createdWithSuggested.StatusCode);
+        Assert.Equal("sale-2", createdWithSuggested.Data!.ShortCode);
+    }
+
+    [Fact]
+    public async Task GetPagedAsync_AndGetSummaryAsync_ReturnAccuratePagesAndTotals()
+    {
+        var (service, db, _) = CreateSut();
+        await using var _ = db;
+
+        for (int i = 1; i <= 5; i++)
+        {
+            db.ShortLinks.Add(new ShortLink
+            {
+                ShortCode = $"page-code-{i}",
+                OriginalUrl = "https://example.com/shared",
+                ClickCount = i * 10,
+                IsActive = i != 5,
+                CreatedAt = DateTime.UtcNow.AddMinutes(i)
+            });
+        }
+        await db.SaveChangesAsync();
+
+        var page1 = await service.GetPagedAsync("http://localhost:5022", page: 1, pageSize: 2);
+        var page3 = await service.GetPagedAsync("http://localhost:5022", page: 3, pageSize: 2);
+        var clampedPage = await service.GetPagedAsync("http://localhost:5022", page: 999, pageSize: 2);
+        var summary = await service.GetSummaryAsync();
+
+        Assert.Equal(5, page1.TotalItems);
+        Assert.Equal(3, page1.TotalPages);
+        Assert.Equal(2, page1.Items.Count);
+        Assert.Single(page3.Items);
+        Assert.Equal(3, clampedPage.Page);
+
+        Assert.Equal(5, summary.TotalLinks);
+        Assert.Equal(150, summary.TotalClicks);
+        Assert.Equal(4, summary.ActiveLinks);
+        Assert.Equal(1, summary.PausedLinks);
+        Assert.Equal("page-code-5", summary.TopLinkCode);
+    }
+
+    [Fact]
+    public async Task CheckShortCodeAvailabilityAsync_ValidatesLengthFormatAndExistence()
+    {
+        var (service, db, _) = CreateSut();
+        await using var _ = db;
+
+        var existing = new ShortLink { ShortCode = "live-demo", OriginalUrl = "https://example.com" };
+        db.ShortLinks.Add(existing);
+        await db.SaveChangesAsync();
+
+        var tooShort = await service.CheckShortCodeAvailabilityAsync("ab");
+        var tooLong = await service.CheckShortCodeAvailabilityAsync(new string('a', 41));
+        var badChars = await service.CheckShortCodeAvailabilityAsync("abc&*(");
+        var taken = await service.CheckShortCodeAvailabilityAsync("live-demo");
+        var excludedSelf = await service.CheckShortCodeAvailabilityAsync("live-demo", excludeId: existing.Id);
+        var available = await service.CheckShortCodeAvailabilityAsync("live-new-2026");
+
+        Assert.False(tooShort.IsValid);
+        Assert.False(tooLong.IsValid);
+        Assert.False(badChars.IsValid);
+
+        Assert.True(taken.IsValid);
+        Assert.False(taken.IsAvailable);
+        Assert.Equal("live-demo-2", taken.SuggestedShortCode);
+
+        Assert.True(excludedSelf.IsValid);
+        Assert.True(excludedSelf.IsAvailable);
+
+        Assert.True(available.IsValid);
+        Assert.True(available.IsAvailable);
+    }
 }

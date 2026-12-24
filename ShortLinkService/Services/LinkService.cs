@@ -11,6 +11,8 @@ public class LinkService : IShortLinkService
 {
     private const string Alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private const int DefaultCodeLength = 6;
+    private const int MaxPageSize = 100;
+    private const int MaxCreateRetries = 5;
 
     private readonly AppDbContext _dbContext;
     private readonly IShortLinkCache _cache;
@@ -25,29 +27,7 @@ public class LinkService : IShortLinkService
 
     public async Task<List<ShortLinkResponse>> GetAllAsync(string baseUrl, string? search = null, string? status = null, string? sort = null)
     {
-        var query = _dbContext.ShortLinks.AsNoTracking().AsQueryable();
-
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var term = search.Trim();
-            query = query.Where(x =>
-                x.ShortCode.Contains(term) ||
-                x.OriginalUrl.Contains(term) ||
-                (x.Title != null && x.Title.Contains(term)));
-        }
-
-        if (string.Equals(status, "active", StringComparison.OrdinalIgnoreCase))
-        {
-            query = query.Where(x => x.IsActive);
-        }
-        else if (string.Equals(status, "paused", StringComparison.OrdinalIgnoreCase))
-        {
-            query = query.Where(x => !x.IsActive);
-        }
-
-        query = string.Equals(sort, "most_clicks", StringComparison.OrdinalIgnoreCase)
-            ? query.OrderByDescending(x => x.ClickCount).ThenByDescending(x => x.CreatedAt)
-            : query.OrderByDescending(x => x.CreatedAt);
+        var query = BuildFilteredQuery(search, status, sort);
 
         var items = await query.ToListAsync();
         if (items.Count == 0)
@@ -60,6 +40,144 @@ public class LinkService : IShortLinkService
         return items
             .Select(item => MapToResponse(item, baseUrl, dailyClicksMap.GetValueOrDefault(item.Id) ?? new int[7]))
             .ToList();
+    }
+
+    public async Task<PagedShortLinksResponse> GetPagedAsync(
+        string baseUrl,
+        int page = 1,
+        int pageSize = 10,
+        string? search = null,
+        string? status = null,
+        string? sort = null)
+    {
+        var normalizedPageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+        var query = BuildFilteredQuery(search, status, sort);
+
+        var totalItems = await query.CountAsync();
+        var totalPages = totalItems == 0 ? 1 : (int)Math.Ceiling(totalItems / (double)normalizedPageSize);
+        var normalizedPage = Math.Clamp(page, 1, totalPages);
+
+        var items = await query
+            .Skip((normalizedPage - 1) * normalizedPageSize)
+            .Take(normalizedPageSize)
+            .ToListAsync();
+
+        var dailyClicksMap = items.Count > 0
+            ? await GetDailyClicksMapAsync(items.Select(x => x.Id).ToList())
+            : new Dictionary<int, int[]>();
+
+        return new PagedShortLinksResponse
+        {
+            Items = items
+                .Select(item => MapToResponse(item, baseUrl, dailyClicksMap.GetValueOrDefault(item.Id) ?? new int[7]))
+                .ToList(),
+            Page = normalizedPage,
+            PageSize = normalizedPageSize,
+            TotalItems = totalItems,
+            TotalPages = totalPages
+        };
+    }
+
+    public async Task<ShortLinkSummaryResponse> GetSummaryAsync()
+    {
+        var totalLinks = await _dbContext.ShortLinks.AsNoTracking().CountAsync();
+        if (totalLinks == 0)
+        {
+            return new ShortLinkSummaryResponse();
+        }
+
+        var activeLinks = await _dbContext.ShortLinks.AsNoTracking().CountAsync(x => x.IsActive);
+        var totalClicks = await _dbContext.ShortLinks.AsNoTracking().SumAsync(x => (long)x.ClickCount);
+        var topLink = await _dbContext.ShortLinks
+            .AsNoTracking()
+            .OrderByDescending(x => x.ClickCount)
+            .ThenByDescending(x => x.CreatedAt)
+            .Select(x => new { x.ShortCode, x.ClickCount })
+            .FirstOrDefaultAsync();
+
+        return new ShortLinkSummaryResponse
+        {
+            TotalLinks = totalLinks,
+            TotalClicks = totalClicks,
+            ActiveLinks = activeLinks,
+            PausedLinks = totalLinks - activeLinks,
+            TopLinkCode = topLink?.ShortCode,
+            TopLinkClicks = topLink?.ClickCount ?? 0
+        };
+    }
+
+    public async Task<ShortCodeAvailabilityResponse> CheckShortCodeAvailabilityAsync(string shortCode, int? excludeId = null)
+    {
+        var code = (shortCode ?? string.Empty).Trim();
+
+        if (code.Length < 3)
+        {
+            return new ShortCodeAvailabilityResponse
+            {
+                ShortCode = code,
+                IsValid = false,
+                IsAvailable = false,
+                Message = $"Mã rút gọn chưa đủ 3 ký tự (hiện tại {code.Length}/3–40 ký tự)."
+            };
+        }
+
+        if (code.Length > 40)
+        {
+            return new ShortCodeAvailabilityResponse
+            {
+                ShortCode = code,
+                IsValid = false,
+                IsAvailable = false,
+                Message = $"Mã rút gọn vượt quá 40 ký tự (hiện tại {code.Length}/40 ký tự)."
+            };
+        }
+
+        if (!ShortLinkValidationRules.IsValidShortCodeFormat(code))
+        {
+            return new ShortCodeAvailabilityResponse
+            {
+                ShortCode = code,
+                IsValid = false,
+                IsAvailable = false,
+                Message = "Mã chỉ được gồm chữ không dấu (a-z, A-Z), số (0-9), dấu gạch ngang (-) hoặc gạch dưới (_)."
+            };
+        }
+
+        if (!ShortLinkValidationRules.IsNotReservedCode(code))
+        {
+            return new ShortCodeAvailabilityResponse
+            {
+                ShortCode = code,
+                IsValid = false,
+                IsAvailable = false,
+                Message = $"Mã '{code}' trùng với đường dẫn hệ thống. Vui lòng chọn mã khác."
+            };
+        }
+
+        var exists = await _dbContext.ShortLinks
+            .AsNoTracking()
+            .AnyAsync(x => x.ShortCode == code && (!excludeId.HasValue || x.Id != excludeId.Value));
+
+        if (exists)
+        {
+            var suggested = await SuggestAvailableShortCodeAsync(code);
+            return new ShortCodeAvailabilityResponse
+            {
+                ShortCode = code,
+                IsValid = true,
+                IsAvailable = false,
+                Message = $"Mã '{code}' đã tồn tại.",
+                SuggestedShortCode = suggested
+            };
+        }
+
+        return new ShortCodeAvailabilityResponse
+        {
+            ShortCode = code,
+            IsValid = true,
+            IsAvailable = true,
+            Message = $"Mã '{code}' chưa tồn tại — có thể sử dụng!"
+        };
     }
 
     public async Task<ShortLinkResponse?> GetByIdAsync(int id, string baseUrl)
@@ -109,10 +227,12 @@ public class LinkService : IShortLinkService
             return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "URL gốc không hợp lệ. URL phải bắt đầu bằng http:// hoặc https://.", StatusCode: 400);
         }
 
+        var isCustomAlias = !string.IsNullOrWhiteSpace(request.ShortCode);
         string shortCode;
-        if (!string.IsNullOrWhiteSpace(request.ShortCode))
+
+        if (isCustomAlias)
         {
-            shortCode = request.ShortCode.Trim();
+            shortCode = request.ShortCode!.Trim();
             var aliasError = ValidateShortCode(shortCode);
             if (aliasError is not null)
             {
@@ -122,8 +242,13 @@ public class LinkService : IShortLinkService
             var exists = await _dbContext.ShortLinks.AnyAsync(x => x.ShortCode == shortCode);
             if (exists)
             {
-                _logger.LogWarning("Tạo link thất bại: mã rút gọn {ShortCode} đã tồn tại.", shortCode);
-                return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: $"Mã rút gọn '{shortCode}' đã tồn tại. Vui lòng chọn mã khác.", StatusCode: 409);
+                var suggested = await SuggestAvailableShortCodeAsync(shortCode);
+                _logger.LogWarning("Tạo link thất bại: mã rút gọn {ShortCode} đã tồn tại. Gợi ý: {SuggestedCode}", shortCode, suggested);
+                return new ServiceResult<ShortLinkResponse>(
+                    false,
+                    ErrorMessage: $"Mã rút gọn '{shortCode}' đã tồn tại. Bạn có thể dùng mã gợi ý '{suggested}'.",
+                    StatusCode: 409,
+                    SuggestedShortCode: suggested);
             }
         }
         else
@@ -131,26 +256,53 @@ public class LinkService : IShortLinkService
             shortCode = await GenerateUniqueCodeAsync();
         }
 
-        var entity = new ShortLink
+        // Bảo vệ chống trùng kể cả khi nhiều request tạo đồng thời (race condition với UNIQUE INDEX SQL Server)
+        for (int attempt = 0; attempt < MaxCreateRetries; attempt++)
         {
-            ShortCode = shortCode,
-            OriginalUrl = originalUrl,
-            Title = string.IsNullOrWhiteSpace(request.Title) ? null : request.Title.Trim(),
-            ExpiresAt = NormalizeExpiresAt(request.ExpiresAt),
-            IsActive = true,
-            ClickCount = 0,
-            CreatedAt = DateTime.UtcNow
-        };
+            var entity = new ShortLink
+            {
+                ShortCode = shortCode,
+                OriginalUrl = originalUrl,
+                Title = string.IsNullOrWhiteSpace(request.Title) ? null : request.Title.Trim(),
+                ExpiresAt = NormalizeExpiresAt(request.ExpiresAt),
+                IsActive = true,
+                ClickCount = 0,
+                CreatedAt = DateTime.UtcNow
+            };
 
-        _dbContext.ShortLinks.Add(entity);
-        await _dbContext.SaveChangesAsync();
+            _dbContext.ShortLinks.Add(entity);
+            try
+            {
+                await _dbContext.SaveChangesAsync();
 
-        await _cache.SetAsync(ToCachedItem(entity));
+                await _cache.SetAsync(ToCachedItem(entity));
+                _logger.LogInformation("Đã tạo ShortLink Id={Id}, ShortCode={ShortCode} -> {OriginalUrl}", entity.Id, entity.ShortCode, entity.OriginalUrl);
 
-        _logger.LogInformation("Đã tạo ShortLink Id={Id}, ShortCode={ShortCode} -> {OriginalUrl}", entity.Id, entity.ShortCode, entity.OriginalUrl);
+                var response = MapToResponse(entity, baseUrl, new int[7]);
+                return new ServiceResult<ShortLinkResponse>(true, Data: response, StatusCode: 201);
+            }
+            catch (DbUpdateException ex)
+            {
+                _dbContext.Entry(entity).State = EntityState.Detached;
 
-        var response = MapToResponse(entity, baseUrl, new int[7]);
-        return new ServiceResult<ShortLinkResponse>(true, Data: response, StatusCode: 201);
+                if (isCustomAlias)
+                {
+                    var suggested = await SuggestAvailableShortCodeAsync(shortCode);
+                    _logger.LogWarning(ex, "Xung đột đồng thời khi tạo alias tùy chỉnh {ShortCode}. Gợi ý: {SuggestedCode}", shortCode, suggested);
+                    return new ServiceResult<ShortLinkResponse>(
+                        false,
+                        ErrorMessage: $"Mã rút gọn '{shortCode}' vừa được sử dụng. Bạn có thể dùng mã gợi ý '{suggested}'.",
+                        StatusCode: 409,
+                        SuggestedShortCode: suggested);
+                }
+
+                // Nếu là mã tự sinh bị trùng do request song song -> sinh mã mới khác và thử lại
+                _logger.LogWarning(ex, "Mã tự sinh {ShortCode} bị xung đột đồng thời (lần {Attempt}), tự sinh mã khác...", shortCode, attempt + 1);
+                shortCode = await GenerateUniqueCodeAsync();
+            }
+        }
+
+        return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "Không thể sinh mã rút gọn duy nhất lúc này. Vui lòng thử lại.", StatusCode: 500);
     }
 
     public async Task<ServiceResult<ShortLinkResponse>> UpdateAsync(int id, UpdateShortLinkRequest request, string baseUrl)
@@ -177,7 +329,12 @@ public class LinkService : IShortLinkService
         var duplicateExists = await _dbContext.ShortLinks.AnyAsync(x => x.Id != id && x.ShortCode == shortCode);
         if (duplicateExists)
         {
-            return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: $"Mã rút gọn '{shortCode}' đã được sử dụng bởi liên kết khác.", StatusCode: 409);
+            var suggested = await SuggestAvailableShortCodeAsync(shortCode);
+            return new ServiceResult<ShortLinkResponse>(
+                false,
+                ErrorMessage: $"Mã rút gọn '{shortCode}' đã được sử dụng bởi liên kết khác. Gợi ý: '{suggested}'.",
+                StatusCode: 409,
+                SuggestedShortCode: suggested);
         }
 
         var previousShortCode = entity.ShortCode;
@@ -191,7 +348,20 @@ public class LinkService : IShortLinkService
             entity.IsActive = request.IsActive.Value;
         }
 
-        await _dbContext.SaveChangesAsync();
+        try
+        {
+            await _dbContext.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            var suggested = await SuggestAvailableShortCodeAsync(shortCode);
+            _logger.LogWarning(ex, "Xung đột đồng thời khi cập nhật ShortCode={ShortCode} cho Id={Id}", shortCode, id);
+            return new ServiceResult<ShortLinkResponse>(
+                false,
+                ErrorMessage: $"Mã rút gọn '{shortCode}' vừa được sử dụng bởi liên kết khác. Gợi ý: '{suggested}'.",
+                StatusCode: 409,
+                SuggestedShortCode: suggested);
+        }
 
         // Xóa cache mã cũ (nếu đổi alias) và cập nhật cache cho mã mới
         if (!string.Equals(previousShortCode, entity.ShortCode, StringComparison.OrdinalIgnoreCase))
@@ -301,6 +471,33 @@ public class LinkService : IShortLinkService
         return new RedirectResult(true, entity.OriginalUrl);
     }
 
+    private IQueryable<ShortLink> BuildFilteredQuery(string? search, string? status, string? sort)
+    {
+        var query = _dbContext.ShortLinks.AsNoTracking().AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(x =>
+                x.ShortCode.Contains(term) ||
+                x.OriginalUrl.Contains(term) ||
+                (x.Title != null && x.Title.Contains(term)));
+        }
+
+        if (string.Equals(status, "active", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(x => x.IsActive);
+        }
+        else if (string.Equals(status, "paused", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(x => !x.IsActive);
+        }
+
+        return string.Equals(sort, "most_clicks", StringComparison.OrdinalIgnoreCase)
+            ? query.OrderByDescending(x => x.ClickCount).ThenByDescending(x => x.CreatedAt)
+            : query.OrderByDescending(x => x.CreatedAt);
+    }
+
     private async Task TrackClickForCachedLinkAsync(int shortLinkId, string? ipAddress, string? userAgent, string? referer)
     {
         if (_dbContext.Database.IsRelational())
@@ -363,18 +560,68 @@ public class LinkService : IShortLinkService
         return result;
     }
 
+    /// <summary>
+    /// Sinh mã rút gọn ngẫu nhiên đảm bảo không trùng trong DB và không trùng từ khóa hệ thống.
+    /// Tự động tăng độ dài (6 -> 7 -> 8 -> 10 ký tự) khi dữ liệu lên hàng triệu bản ghi.
+    /// </summary>
     private async Task<string> GenerateUniqueCodeAsync()
     {
-        for (int attempt = 0; attempt < 10; attempt++)
+        int[] lengths = [DefaultCodeLength, 7, 8, 10];
+        foreach (var length in lengths)
         {
-            var code = GenerateRandomCode(DefaultCodeLength);
-            if (ShortLinkValidationRules.IsNotReservedCode(code) && !await _dbContext.ShortLinks.AnyAsync(x => x.ShortCode == code))
+            for (int attempt = 0; attempt < 10; attempt++)
             {
-                return code;
+                var code = GenerateRandomCode(length);
+                if (ShortLinkValidationRules.IsNotReservedCode(code) &&
+                    !await _dbContext.ShortLinks.AnyAsync(x => x.ShortCode == code))
+                {
+                    return code;
+                }
             }
         }
 
-        return GenerateRandomCode(DefaultCodeLength + 2);
+        // Fallback cuối cùng bằng 12 ký tự (62^12 tổ hợp) và vẫn kiểm tra DB
+        while (true)
+        {
+            var fallback = GenerateRandomCode(12);
+            if (!await _dbContext.ShortLinks.AnyAsync(x => x.ShortCode == fallback))
+            {
+                return fallback;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gợi ý mã rút gọn chưa bị trùng dựa trên alias người dùng muốn đặt (vd: sale -> sale-2 hoặc sale-a9k)
+    /// </summary>
+    private async Task<string> SuggestAvailableShortCodeAsync(string baseCode)
+    {
+        // Đảm bảo tổng độ dài sau khi thêm hậu tố không vượt quá 40 ký tự
+        var prefix = baseCode.Length > 34 ? baseCode[..34] : baseCode;
+
+        for (int suffix = 2; suffix <= 9; suffix++)
+        {
+            var candidate = $"{prefix}-{suffix}";
+            if (ShortLinkValidationRules.IsValidShortCodeFormat(candidate) &&
+                ShortLinkValidationRules.IsNotReservedCode(candidate) &&
+                !await _dbContext.ShortLinks.AnyAsync(x => x.ShortCode == candidate))
+            {
+                return candidate;
+            }
+        }
+
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            var candidate = $"{prefix}-{GenerateRandomCode(4)}";
+            if (ShortLinkValidationRules.IsValidShortCodeFormat(candidate) &&
+                ShortLinkValidationRules.IsNotReservedCode(candidate) &&
+                !await _dbContext.ShortLinks.AnyAsync(x => x.ShortCode == candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return await GenerateUniqueCodeAsync();
     }
 
     private static string GenerateRandomCode(int length)

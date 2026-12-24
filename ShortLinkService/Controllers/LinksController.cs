@@ -30,6 +30,46 @@ public class LinksController : ControllerBase
     }
 
     /// <summary>
+    /// Lấy danh sách link có phân trang trực tiếp trên SQL Server (tối ưu cho hàng trăm nghìn / hàng triệu link)
+    /// </summary>
+    [HttpGet("paged")]
+    [ProducesResponseType(typeof(PagedShortLinksResponse), StatusCodes.Status200OK)]
+    public async Task<ActionResult<PagedShortLinksResponse>> GetPaged(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? search = null,
+        [FromQuery] string? status = null,
+        [FromQuery] string? sort = null)
+    {
+        var result = await _linkService.GetPagedAsync(GetBaseUrl(), page, pageSize, search, status, sort);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Lấy thống kê KPI tổng quan trực tiếp từ SQL Server (Tổng link, Tổng click, Đang hoạt động, Link nổi bật nhất)
+    /// </summary>
+    [HttpGet("summary")]
+    [ProducesResponseType(typeof(ShortLinkSummaryResponse), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ShortLinkSummaryResponse>> GetSummary()
+    {
+        var summary = await _linkService.GetSummaryAsync();
+        return Ok(summary);
+    }
+
+    /// <summary>
+    /// Kiểm tra nhanh mã rút gọn có hợp lệ (3–40 ký tự) và đã tồn tại hay chưa (hỗ trợ kiểm tra real-time khi người dùng đang gõ)
+    /// </summary>
+    [HttpGet("check-code")]
+    [ProducesResponseType(typeof(ShortCodeAvailabilityResponse), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ShortCodeAvailabilityResponse>> CheckCode(
+        [FromQuery] string code = "",
+        [FromQuery] int? excludeId = null)
+    {
+        var result = await _linkService.CheckShortCodeAvailabilityAsync(code, excludeId);
+        return Ok(result);
+    }
+
+    /// <summary>
     /// Lấy thông tin chi tiết 1 link theo Id
     /// </summary>
     [HttpGet("{id:int}")]
@@ -75,7 +115,11 @@ public class LinksController : ControllerBase
         var result = await _linkService.CreateAsync(request, GetBaseUrl());
         if (!result.Success)
         {
-            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+            return StatusCode(result.StatusCode, new
+            {
+                message = result.ErrorMessage,
+                suggestedShortCode = result.SuggestedShortCode
+            });
         }
 
         return CreatedAtAction(nameof(GetById), new { id = result.Data!.Id }, result.Data);
@@ -94,7 +138,11 @@ public class LinksController : ControllerBase
         var result = await _linkService.UpdateAsync(id, request, GetBaseUrl());
         if (!result.Success)
         {
-            return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
+            return StatusCode(result.StatusCode, new
+            {
+                message = result.ErrorMessage,
+                suggestedShortCode = result.SuggestedShortCode
+            });
         }
 
         return Ok(result.Data);

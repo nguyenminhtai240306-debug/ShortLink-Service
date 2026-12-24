@@ -99,6 +99,12 @@ namespace ShortLinkService.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ClickCount");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("IsActive");
+
                     b.HasIndex("ShortCode")
                         .IsUnique();
 

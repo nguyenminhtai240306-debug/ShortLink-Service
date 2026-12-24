@@ -71,35 +71,69 @@
         </div>
         <div>
           <h1 class="text-lg font-bold text-slate-900 leading-tight tracking-tight">ShortLink Service</h1>
-          <p class="text-xs text-slate-500 hidden sm:block">Dịch vụ rút gọn URL chuyên nghiệp</p>
+          <p class="text-xs text-slate-500 hidden sm:block">Dịch vụ rút gọn URL</p>
         </div>
       </div>
 
-      <!-- Trạng thái, Swagger & Nút Cấu hình API -->
-      <div class="flex items-center gap-2 sm:gap-3">
-        <div id="apiModeBadge" class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-100">
-          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-          <span id="apiModeText">API: Đang kết nối...</span>
+      <!-- Tài khoản & Swagger (chỉ Admin) -->
+      <div class="flex items-center gap-2 sm:gap-2.5">
+        <!-- Khi chưa đăng nhập -->
+        <div id="authGuestControls" class="flex items-center gap-2">
+          <button
+            id="openLoginBtn"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition"
+          >
+            <i data-lucide="log-in" class="w-4 h-4"></i>
+            <span>Đăng nhập</span>
+          </button>
+          <button
+            id="openRegisterBtn"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition"
+          >
+            <i data-lucide="user-plus" class="w-4 h-4"></i>
+            <span class="hidden sm:inline">Đăng ký</span>
+          </button>
         </div>
-        <a
-          id="swaggerLink"
-          href="/swagger"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition shadow-sm"
-          title="Mở tài liệu API Swagger"
-        >
-          <i data-lucide="file-code-2" class="w-4 h-4"></i>
-          <span class="hidden sm:inline">Swagger</span>
-        </a>
-        <button
-          id="openApiConfigBtn"
-          type="button"
-          class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 transition shadow-sm"
-        >
-          <i data-lucide="settings-2" class="w-4 h-4 text-indigo-600"></i>
-          <span>Cấu hình API</span>
-        </button>
+
+        <!-- Khi đã đăng nhập -->
+        <div id="authUserControls" class="hidden items-center gap-2">
+          <div class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs">
+            <i data-lucide="user-circle-2" class="w-4 h-4 text-indigo-600 shrink-0"></i>
+            <span id="headerUsername" class="font-bold text-slate-800 max-w-[110px] truncate"></span>
+            <span id="headerRoleBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide"></span>
+          </div>
+          <button
+            id="openAdminUsersBtn"
+            type="button"
+            class="hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 transition"
+            title="Quản lý danh sách người dùng (Admin)"
+          >
+            <i data-lucide="users" class="w-4 h-4"></i>
+            <span class="hidden md:inline">Người dùng</span>
+          </button>
+          <a
+            id="swaggerLink"
+            href="/swagger"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition shadow-sm"
+            title="Mở tài liệu API Swagger (Admin)"
+          >
+            <i data-lucide="file-code-2" class="w-4 h-4"></i>
+            <span class="hidden md:inline">Swagger</span>
+          </a>
+          <button
+            id="logoutBtn"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 transition"
+            title="Đăng xuất"
+          >
+            <i data-lucide="log-out" class="w-4 h-4"></i>
+            <span class="hidden sm:inline">Đăng xuất</span>
+          </button>
+        </div>
       </div>
     </div>
   </header>
@@ -107,6 +141,111 @@
   <!-- ==================== MAIN CONTENT ==================== -->
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8">
 
+    <!-- KHUNG MỜI ĐĂNG NHẬP / ĐĂNG KÝ (HIỆN KHI CHƯA ĐĂNG NHẬP Ở CHẾ ĐỘ API THẬT) -->
+    <section id="authRequiredSection" class="hidden bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+      <div class="bg-gradient-to-r from-indigo-600 via-indigo-600 to-blue-600 px-6 sm:px-10 py-10 text-white text-center space-y-3">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-white/15 backdrop-blur-sm flex items-center justify-center">
+          <i data-lucide="shield-check" class="w-7 h-7"></i>
+        </div>
+        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Dịch vụ rút gọn URL công cộng</h2>
+        <p class="text-indigo-100 text-sm sm:text-base max-w-2xl mx-auto">
+          Đăng ký tài khoản miễn phí để tạo, quản lý link rút gọn và theo dõi biểu đồ click của riêng bạn. Mọi người nhận được link rút gọn đều có thể truy cập trực tiếp mà không cần đăng nhập.
+        </p>
+        <div class="pt-3 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onclick="openAuthModal('login')"
+            class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white text-indigo-700 hover:bg-indigo-50 font-bold text-sm shadow-md transition"
+          >
+            <i data-lucide="log-in" class="w-4 h-4"></i>
+            Đăng nhập ngay
+          </button>
+          <button
+            type="button"
+            onclick="openAuthModal('register')"
+            class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-800/70 hover:bg-indigo-800 text-white border border-white/25 font-bold text-sm transition"
+          >
+            <i data-lucide="user-plus" class="w-4 h-4"></i>
+            Tạo tài khoản User mới
+          </button>
+        </div>
+      </div>
+      <!-- RÚT GỌN NHANH CHO KHÁCH VÃNG LAI (KHÔNG CẦN ĐĂNG NHẬP) -->
+      <div class="p-6 sm:p-8 bg-white">
+        <form id="guestQuickShortenForm" class="max-w-3xl mx-auto space-y-4" novalidate>
+          <div>
+            <label for="guestOriginalUrlInput" class="block text-sm font-semibold text-slate-700 mb-1.5">
+              Rút gọn nhanh<span class="text-rose-500"></span>
+            </label>
+            <div class="flex flex-col sm:flex-row gap-3">
+              <div class="relative flex-1">
+                <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
+                  <i data-lucide="globe" class="w-5 h-5"></i>
+                </div>
+                <input
+                  type="url"
+                  id="guestOriginalUrlInput"
+                  placeholder="Dán đường dẫn dài bắt đầu bằng https://..."
+                  class="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition"
+                  required
+                />
+              </div>
+              <button
+                type="submit"
+                id="guestShortenSubmitBtn"
+                class="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-md shadow-indigo-200 transition shrink-0 disabled:opacity-60"
+              >
+                <i data-lucide="wand-2" class="w-4 h-4"></i>
+                <span>Rút gọn nhanh</span>
+              </button>
+            </div>
+            <p id="guestUrlErrorMsg" class="hidden mt-1.5 text-xs font-medium text-rose-600"></p>
+          </div>
+
+          <!-- Kết quả rút gọn nhanh cho khách -->
+          <div id="guestResultBox" class="hidden p-4 sm:p-5 rounded-2xl bg-emerald-50 border border-emerald-200/80 animate-modal">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div class="space-y-1 min-w-0">
+                <div class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                  <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+                  <span>Đã rút gọn thành công! (Hết hạn: <span id="guestResultExpiresAt"></span>)</span>
+                </div>
+                <a
+                  id="guestResultShortUrl"
+                  href="#"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="block text-lg font-bold text-indigo-700 hover:text-indigo-800 hover:underline break-all"
+                ></a>
+                <p id="guestResultOriginalUrl" class="text-xs text-slate-500 truncate max-w-lg"></p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  id="guestResultCopyBtn"
+                  class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium shadow-sm transition"
+                >
+                  <i data-lucide="copy" class="w-4 h-4"></i>
+                  <span>Sao chép</span>
+                </button>
+                <a
+                  id="guestResultOpenBtn"
+                  href="#"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-sm font-medium shadow-sm transition"
+                >
+                  <i data-lucide="external-link" class="w-4 h-4 text-emerald-600"></i>
+                  <span>Mở link</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <div id="appDashboard" class="space-y-6 sm:space-y-8">
     <!-- 1. KHU VỰC TẠO LINK RÚT GỌN -->
     <section class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
       <div class="bg-gradient-to-r from-indigo-600 via-indigo-600 to-blue-600 px-6 py-5 text-white">
@@ -116,7 +255,7 @@
               <i data-lucide="sparkles" class="w-5 h-5 text-indigo-200"></i>
               Tạo liên kết rút gọn mới
             </h2>
-            <p class="text-indigo-100 text-sm mt-0.5">Biến đường dẫn dài thành link ngắn gọn, chuyển hướng thật và theo dõi lượt click từ SQL Server.</p>
+            <p class="text-indigo-100 text-sm mt-0.5">Biến đường dẫn dài thành link ngắn gọn, chuyển hướng thật và theo dõi lượt click</p>
           </div>
           <span class="inline-flex items-center gap-1.5 text-xs font-medium bg-white/15 backdrop-blur-sm px-3 py-1 rounded-full self-start sm:self-center">
             <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
@@ -343,10 +482,14 @@
       <div class="p-5 sm:p-6 border-b border-slate-100 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 class="text-lg font-bold text-slate-900">Danh sách liên kết đã tạo</h2>
-            <p class="text-xs text-slate-500 mt-0.5">Nhấn vào link rút gọn để mở chuyển hướng thật (HTTP 302) và ghi nhận lượt click vào SQL Server.</p>
+            <h2 id="tableSectionTitle" class="text-lg font-bold text-slate-900">Danh sách liên kết đã tạo</h2>
           </div>
-          <div class="flex items-center gap-2 self-start sm:self-center">
+          <div class="flex flex-wrap items-center gap-2 self-start sm:self-center">
+            <!-- Bộ chuyển chế độ xem dành riêng cho Admin -->
+            <div id="adminScopeBar" class="hidden inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-xs font-semibold">
+              <button type="button" id="scopeAllBtn" class="px-3 py-1 rounded-lg bg-white text-indigo-700 shadow-sm transition">Tất cả User</button>
+              <button type="button" id="scopeMineBtn" class="px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition">Chỉ của tôi</button>
+            </div>
             <button
               type="button"
               id="refreshListBtn"
@@ -424,7 +567,7 @@
           <i data-lucide="link-2-off" class="w-7 h-7"></i>
         </div>
         <h3 class="text-base font-semibold text-slate-800">Chưa có liên kết nào</h3>
-        <p class="text-sm text-slate-500 mt-1">Hãy nhập một URL dài ở phía trên để tạo link rút gọn đầu tiên lưu vào SQL Server.</p>
+        <p class="text-sm text-slate-500 mt-1">Hãy nhập một URL dài ở phía trên để tạo link rút gọn đầu tiên</p>
       </div>
 
       <!-- Thanh phân trang tự động (mặc định 10 link/trang, hỗ trợ hàng triệu liên kết) -->
@@ -456,6 +599,7 @@
         </div>
       </div>
     </section>
+    </div>
   </main>
 
   <!-- ==================== FOOTER ==================== -->
@@ -698,6 +842,123 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL 5: ĐĂNG NHẬP / ĐĂNG KÝ ==================== -->
+  <div id="authModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full overflow-hidden animate-modal">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
+          <button type="button" id="authTabLogin" class="px-4 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition">Đăng nhập</button>
+          <button type="button" id="authTabRegister" class="px-4 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">Đăng ký</button>
+        </div>
+        <button type="button" data-close-modal="authModal" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Form Đăng nhập -->
+      <form id="loginForm" class="p-6 space-y-4">
+        <div>
+          <label for="loginIdentifierInput" class="block text-xs font-semibold text-slate-700 mb-1.5">Tên đăng nhập hoặc Email</label>
+          <input
+            type="text"
+            id="loginIdentifierInput"
+            placeholder="admin hoặc email@example.com"
+            required
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition"
+          />
+        </div>
+        <div>
+          <label for="loginPasswordInput" class="block text-xs font-semibold text-slate-700 mb-1.5">Mật khẩu</label>
+          <input
+            type="password"
+            id="loginPasswordInput"
+            placeholder="Nhập mật khẩu..."
+            required
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition"
+          />
+        </div>
+        <p id="loginErrorMsg" class="hidden text-xs font-medium text-rose-600"></p>
+        <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-100 text-xs text-indigo-800 flex items-center justify-between gap-2">
+          <span>Admin mẫu: <strong>admin</strong> / <strong>Admin@123</strong></span>
+          <button type="button" id="fillDemoAdminBtn" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold shrink-0 transition">Điền nhanh</button>
+        </div>
+        <button type="submit" id="loginSubmitBtn" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-sm transition">
+          Đăng nhập
+        </button>
+      </form>
+
+      <!-- Form Đăng ký -->
+      <form id="registerForm" class="hidden p-6 space-y-4">
+        <div>
+          <label for="regUsernameInput" class="block text-xs font-semibold text-slate-700 mb-1.5">Tên đăng nhập (3–50 ký tự, không dấu)</label>
+          <input
+            type="text"
+            id="regUsernameInput"
+            placeholder="vd: nguyenvana"
+            required
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition"
+          />
+        </div>
+        <div>
+          <label for="regEmailInput" class="block text-xs font-semibold text-slate-700 mb-1.5">Email</label>
+          <input
+            type="email"
+            id="regEmailInput"
+            placeholder="nguyenvana@gmail.com"
+            required
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition"
+          />
+        </div>
+        <div>
+          <label for="regPasswordInput" class="block text-xs font-semibold text-slate-700 mb-1.5">Mật khẩu (tối thiểu 6 ký tự)</label>
+          <input
+            type="password"
+            id="regPasswordInput"
+            placeholder="Nhập mật khẩu..."
+            required
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition"
+          />
+        </div>
+        <p id="registerErrorMsg" class="hidden text-xs font-medium text-rose-600"></p>
+        <button type="submit" id="registerSubmitBtn" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-sm transition">
+          Đăng ký tài khoản mới
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 6: QUẢN LÝ NGƯỜI DÙNG (CHỈ ADMIN) ==================== -->
+  <div id="adminUsersModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm overflow-y-auto">
+    <div class="bg-white rounded-2xl shadow-xl max-w-3xl w-full overflow-hidden animate-modal my-8">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="users" class="w-5 h-5 text-purple-600"></i>
+            Quản lý người dùng
+          </h3>
+          <p class="text-xs text-slate-500 mt-0.5">Danh sách tài khoản đã đăng ký và tổng số link/lượt click của từng người.</p>
+        </div>
+        <button type="button" data-close-modal="adminUsersModal" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="overflow-x-auto max-h-[65vh]">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
+              <th class="py-3 px-5">Tài khoản</th>
+              <th class="py-3 px-5">Vai trò</th>
+              <th class="py-3 px-5 text-center">Số link</th>
+              <th class="py-3 px-5 text-center">Tổng click</th>
+              <th class="py-3 px-5 text-right">Ngày tạo</th>
+            </tr>
+          </thead>
+          <tbody id="adminUsersTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== TOAST CONTAINER ==================== -->
   <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
 
@@ -711,6 +972,7 @@
 
     const STORAGE_KEY_LINKS = 'shortlink_service_links_v2';
     const STORAGE_KEY_CONFIG = 'shortlink_service_config_v2';
+    const STORAGE_KEY_AUTH = 'shortlink_service_auth_v1';
 
     function getDefaultApiBaseUrl() {
       if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
@@ -723,6 +985,12 @@
       baseUrl: getDefaultApiBaseUrl(),
       demoMode: false,
     };
+
+    let authState = {
+      token: null,
+      user: null,
+    };
+    let adminOnlyMine = false;
 
     let links = [];
     let summaryData = null;
@@ -962,30 +1230,219 @@
     }
 
     function updateApiBadgeUI() {
-      const badge = document.getElementById('apiModeBadge');
-      const text = document.getElementById('apiModeText');
       const prefix = document.getElementById('aliasDomainPrefix');
       const swaggerLink = document.getElementById('swaggerLink');
       const testVisitBtnText = document.getElementById('testVisitBtnText');
 
-      prefix.textContent = `${getDisplayHost()}/`;
-      swaggerLink.href = `${getServerOrigin()}/swagger`;
-
-      if (appConfig.demoMode) {
-        badge.className = 'hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200';
-        badge.querySelector('span').className = 'w-2 h-2 rounded-full bg-amber-500';
-        text.textContent = 'Chế độ Demo (LocalStorage)';
-        testVisitBtnText.textContent = 'Mô phỏng +1 lượt click';
-      } else {
-        badge.className = 'hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-100';
-        badge.querySelector('span').className = 'w-2 h-2 rounded-full bg-emerald-500';
-        text.textContent = `API: ${getDisplayHost()}`;
-        testVisitBtnText.textContent = 'Mở link (+1 click thật)';
+      if (prefix) prefix.textContent = `${getDisplayHost()}/`;
+      if (swaggerLink) swaggerLink.href = `${getServerOrigin()}/swagger`;
+      if (testVisitBtnText) {
+        testVisitBtnText.textContent = appConfig.demoMode ? 'Mô phỏng +1 lượt click' : 'Mở link (+1 click thật)';
       }
     }
 
     function saveLinksToLocal() {
       localStorage.setItem(STORAGE_KEY_LINKS, JSON.stringify(links));
+    }
+
+    // ==================== XÁC THỰC JWT (USER / ADMIN) ====================
+
+    function loadAuthState() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY_AUTH);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed?.token && parsed?.user) {
+            authState = { token: parsed.token, user: parsed.user };
+          }
+        }
+      } catch {
+        authState = { token: null, user: null };
+      }
+      updateAuthUI();
+    }
+
+    function resetGuestQuickShortenUI() {
+      const input = document.getElementById('guestOriginalUrlInput');
+      const errEl = document.getElementById('guestUrlErrorMsg');
+      const box = document.getElementById('guestResultBox');
+      const shortAnchor = document.getElementById('guestResultShortUrl');
+      const openBtn = document.getElementById('guestResultOpenBtn');
+      const origEl = document.getElementById('guestResultOriginalUrl');
+      const expEl = document.getElementById('guestResultExpiresAt');
+
+      if (input) {
+        input.value = '';
+        input.classList.remove('border-rose-400');
+      }
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.classList.add('hidden');
+      }
+      if (box) box.classList.add('hidden');
+      if (shortAnchor) {
+        shortAnchor.textContent = '';
+        shortAnchor.href = '#';
+      }
+      if (openBtn) openBtn.href = '#';
+      if (origEl) origEl.textContent = '';
+      if (expEl) expEl.textContent = '';
+    }
+
+    function saveAuthState(token, user) {
+      authState = { token, user };
+      localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(authState));
+      resetGuestQuickShortenUI();
+      updateAuthUI();
+    }
+
+    function clearAuthState(showExpiredMsg = false) {
+      authState = { token: null, user: null };
+      adminOnlyMine = false;
+      localStorage.removeItem(STORAGE_KEY_AUTH);
+      links = [];
+      summaryData = null;
+      resetGuestQuickShortenUI();
+      const createResultBox = document.getElementById('createResultBox');
+      if (createResultBox) createResultBox.classList.add('hidden');
+      updateAuthUI();
+      if (showExpiredMsg) {
+        showToast('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại!', 'error');
+      }
+    }
+
+    function isAdminUser() {
+      return !appConfig.demoMode && authState.user?.role === 'Admin';
+    }
+
+    function updateAuthUI() {
+      const guestControls = document.getElementById('authGuestControls');
+      const userControls = document.getElementById('authUserControls');
+      const authRequiredSection = document.getElementById('authRequiredSection');
+      const appDashboard = document.getElementById('appDashboard');
+      const adminUsersBtn = document.getElementById('openAdminUsersBtn');
+      const swaggerLink = document.getElementById('swaggerLink');
+      const adminScopeBar = document.getElementById('adminScopeBar');
+      const tableTitle = document.getElementById('tableSectionTitle');
+
+      if (appConfig.demoMode) {
+        guestControls.classList.add('hidden');
+        userControls.classList.add('hidden');
+        userControls.classList.remove('flex');
+        authRequiredSection.classList.add('hidden');
+        appDashboard.classList.remove('hidden');
+        adminScopeBar.classList.add('hidden');
+        if (swaggerLink) swaggerLink.classList.add('hidden');
+        tableTitle.textContent = 'Danh sách liên kết (Chế độ Demo)';
+        return;
+      }
+
+      if (authState.token && authState.user) {
+        guestControls.classList.add('hidden');
+        userControls.classList.remove('hidden');
+        userControls.classList.add('flex');
+        authRequiredSection.classList.add('hidden');
+        appDashboard.classList.remove('hidden');
+
+        document.getElementById('headerUsername').textContent = `@${authState.user.username}`;
+        const roleBadge = document.getElementById('headerRoleBadge');
+        if (authState.user.role === 'Admin') {
+          roleBadge.textContent = 'Admin';
+          roleBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-purple-100 text-purple-700';
+          adminUsersBtn.classList.remove('hidden');
+          if (swaggerLink) swaggerLink.classList.remove('hidden');
+          adminScopeBar.classList.remove('hidden');
+          tableTitle.textContent = adminOnlyMine ? 'Liên kết của tôi (Admin)' : 'Quản lý toàn bộ liên kết (Tất cả người dùng)';
+        } else {
+          roleBadge.textContent = 'User';
+          roleBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-blue-100 text-blue-700';
+          adminUsersBtn.classList.add('hidden');
+          if (swaggerLink) swaggerLink.classList.add('hidden');
+          adminScopeBar.classList.add('hidden');
+          tableTitle.textContent = `Liên kết của tôi (@${authState.user.username})`;
+        }
+      } else {
+        guestControls.classList.remove('hidden');
+        userControls.classList.add('hidden');
+        userControls.classList.remove('flex');
+        authRequiredSection.classList.remove('hidden');
+        appDashboard.classList.add('hidden');
+        adminScopeBar.classList.add('hidden');
+        if (swaggerLink) swaggerLink.classList.add('hidden');
+      }
+      lucide.createIcons();
+    }
+
+    async function authFetch(url, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (authState.token) {
+        headers['Authorization'] = `Bearer ${authState.token}`;
+      }
+      const res = await fetch(url, { ...options, headers });
+      if (res.status === 401 && !appConfig.demoMode) {
+        clearAuthState(true);
+      }
+      return res;
+    }
+
+    function openAuthModal(tab = 'login') {
+      switchAuthTab(tab);
+      document.getElementById('loginErrorMsg').classList.add('hidden');
+      document.getElementById('registerErrorMsg').classList.add('hidden');
+      openModal('authModal');
+    }
+
+    function switchAuthTab(tab) {
+      const loginTab = document.getElementById('authTabLogin');
+      const regTab = document.getElementById('authTabRegister');
+      const loginForm = document.getElementById('loginForm');
+      const regForm = document.getElementById('registerForm');
+
+      if (tab === 'register') {
+        regTab.className = 'px-4 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition';
+        loginTab.className = 'px-4 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition';
+        loginForm.classList.add('hidden');
+        regForm.classList.remove('hidden');
+      } else {
+        loginTab.className = 'px-4 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition';
+        regTab.className = 'px-4 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition';
+        regForm.classList.add('hidden');
+        loginForm.classList.remove('hidden');
+      }
+    }
+
+    async function openAdminUsersModal() {
+      if (!isAdminUser()) return;
+      const tbody = document.getElementById('adminUsersTableBody');
+      tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-400">Đang tải danh sách người dùng...</td></tr>';
+      openModal('adminUsersModal');
+
+      try {
+        const res = await authFetch(`${getApiRoot()}/auth/users`, { headers: { Accept: 'application/json' } });
+        if (!res.ok) {
+          tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-rose-500">Không thể tải danh sách người dùng.</td></tr>';
+          return;
+        }
+        const users = await res.json();
+        tbody.innerHTML = users.map((u) => `
+          <tr class="hover:bg-slate-50">
+            <td class="py-3.5 px-5">
+              <p class="font-semibold text-slate-900">@${escapeHtml(u.username)}</p>
+              <p class="text-xs text-slate-500">${escapeHtml(u.email)}</p>
+            </td>
+            <td class="py-3.5 px-5">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                u.role === 'Admin' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'
+              }">${escapeHtml(u.role)}</span>
+            </td>
+            <td class="py-3.5 px-5 text-center font-semibold text-slate-800">${(u.linkCount || 0).toLocaleString('vi-VN')}</td>
+            <td class="py-3.5 px-5 text-center font-semibold text-indigo-600">${(u.totalClicks || 0).toLocaleString('vi-VN')}</td>
+            <td class="py-3.5 px-5 text-right text-xs text-slate-500">${formatDateVN(u.createdAt)}</td>
+          </tr>
+        `).join('');
+      } catch {
+        tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-rose-500">Lỗi kết nối tới server.</td></tr>';
+      }
     }
 
     async function loadLinks(silent = false) {
@@ -1006,6 +1463,10 @@
         return;
       }
 
+      if (!authState.token) {
+        return;
+      }
+
       try {
         const searchQuery = document.getElementById('searchInput').value.trim();
         const statusFilter = document.getElementById('statusFilter').value;
@@ -1018,12 +1479,16 @@
         });
         if (searchQuery) params.set('search', searchQuery);
         if (statusFilter && statusFilter !== 'all') params.set('status', statusFilter);
+        if (isAdminUser() && adminOnlyMine) params.set('onlyMine', 'true');
+
+        const summaryParams = isAdminUser() && adminOnlyMine ? '?onlyMine=true' : '';
 
         const [pagedRes, summaryRes] = await Promise.all([
-          fetch(`${getApiRoot()}/links/paged?${params.toString()}`, { headers: { Accept: 'application/json' } }),
-          fetch(`${getApiRoot()}/links/summary`, { headers: { Accept: 'application/json' } }),
+          authFetch(`${getApiRoot()}/links/paged?${params.toString()}`, { headers: { Accept: 'application/json' } }),
+          authFetch(`${getApiRoot()}/links/summary${summaryParams}`, { headers: { Accept: 'application/json' } }),
         ]);
 
+        if (pagedRes.status === 401) return;
         if (!pagedRes.ok) {
           throw new Error(await extractApiError(pagedRes, `Lỗi HTTP ${pagedRes.status}`));
         }
@@ -1185,6 +1650,14 @@
                 ${
                   item.title
                     ? `<p class="text-xs text-slate-500 mt-0.5 truncate" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</p>`
+                    : ''
+                }
+                ${
+                  isAdminUser()
+                    ? `<span class="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-100 text-[10px] font-semibold">
+                        <i data-lucide="user" class="w-2.5 h-2.5"></i>
+                        ${item.ownerUsername ? '@' + escapeHtml(item.ownerUsername) : 'Khách vãng lai'}
+                      </span>`
                     : ''
                 }
               </td>
@@ -1445,7 +1918,7 @@
           expiresAt: expiresAt || null,
         };
 
-        const res = await fetch(`${getApiRoot()}/links`, {
+        const res = await authFetch(`${getApiRoot()}/links`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -1601,7 +2074,7 @@
 
       aliasCheckTimer = setTimeout(async () => {
         try {
-          const res = await fetch(`${getApiRoot()}/links/check-code?code=${encodeURIComponent(code)}`, {
+          const res = await authFetch(`${getApiRoot()}/links/check-code?code=${encodeURIComponent(code)}`, {
             headers: { Accept: 'application/json' },
           });
           if (seq !== aliasCheckSeq) return;
@@ -1681,7 +2154,7 @@
 
       editAliasCheckTimer = setTimeout(async () => {
         try {
-          const res = await fetch(`${getApiRoot()}/links/check-code?code=${encodeURIComponent(code)}&excludeId=${encodeURIComponent(id)}`, {
+          const res = await authFetch(`${getApiRoot()}/links/check-code?code=${encodeURIComponent(code)}&excludeId=${encodeURIComponent(id)}`, {
             headers: { Accept: 'application/json' },
           });
           if (seq !== editAliasCheckSeq || !res.ok) return;
@@ -1757,7 +2230,7 @@
       }
 
       try {
-        const res = await fetch(`${getApiRoot()}/links/${link.id}/toggle`, {
+        const res = await authFetch(`${getApiRoot()}/links/${link.id}/toggle`, {
           method: 'PATCH',
         });
         if (!res.ok) {
@@ -1790,24 +2263,28 @@
       btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
     });
 
-    ['apiConfigModal', 'analyticsModal', 'editModal', 'deleteModal'].forEach((id) => {
+    ['apiConfigModal', 'analyticsModal', 'editModal', 'deleteModal', 'authModal', 'adminUsersModal'].forEach((id) => {
       document.getElementById(id).addEventListener('click', (e) => {
         if (e.target.id === id) closeModal(id);
       });
     });
 
-    // Modal Cấu hình API
-    document.getElementById('openApiConfigBtn').addEventListener('click', () => {
-      document.getElementById('apiBaseUrlInput').value = appConfig.baseUrl;
-      document.getElementById('demoModeToggle').checked = appConfig.demoMode;
-      openModal('apiConfigModal');
-    });
+    // Modal Cấu hình API (nếu có nút mở)
+    const openApiConfigBtnEl = document.getElementById('openApiConfigBtn');
+    if (openApiConfigBtnEl) {
+      openApiConfigBtnEl.addEventListener('click', () => {
+        document.getElementById('apiBaseUrlInput').value = appConfig.baseUrl;
+        document.getElementById('demoModeToggle').checked = appConfig.demoMode;
+        openModal('apiConfigModal');
+      });
+    }
 
     document.getElementById('apiConfigForm').addEventListener('submit', (e) => {
       e.preventDefault();
       appConfig.baseUrl = document.getElementById('apiBaseUrlInput').value.trim() || getDefaultApiBaseUrl();
       appConfig.demoMode = document.getElementById('demoModeToggle').checked;
       saveConfig();
+      updateAuthUI();
       closeModal('apiConfigModal');
       showToast('Đã lưu cấu hình kết nối!', 'success');
       loadLinks();
@@ -2012,7 +2489,7 @@
       const submitBtn = document.getElementById('editSubmitBtn');
       submitBtn.disabled = true;
       try {
-        const res = await fetch(`${getApiRoot()}/links/${id}`, {
+        const res = await authFetch(`${getApiRoot()}/links/${id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2066,7 +2543,7 @@
       }
 
       try {
-        const res = await fetch(`${getApiRoot()}/links/${targetId}`, {
+        const res = await authFetch(`${getApiRoot()}/links/${targetId}`, {
           method: 'DELETE',
         });
         if (!res.ok) {
@@ -2169,10 +2646,186 @@
       }
     });
 
+    // ==================== RÚT GỌN NHANH CHO KHÁCH VÃNG LAI ====================
+
+    document.getElementById('guestQuickShortenForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('guestOriginalUrlInput');
+      const errEl = document.getElementById('guestUrlErrorMsg');
+      const submitBtn = document.getElementById('guestShortenSubmitBtn');
+      const originalUrl = input.value.trim();
+
+      errEl.classList.add('hidden');
+      input.classList.remove('border-rose-400');
+
+      if (!isValidHttpUrl(originalUrl)) {
+        errEl.textContent = 'Vui lòng nhập URL hợp lệ bắt đầu bằng http:// hoặc https://';
+        errEl.classList.remove('hidden');
+        input.classList.add('border-rose-400');
+        input.focus();
+        return;
+      }
+
+      submitBtn.disabled = true;
+      try {
+        const res = await fetch(`${getApiRoot()}/links/public`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ originalUrl }),
+        });
+
+        if (!res.ok) {
+          const msg = await extractApiError(res, 'Không thể rút gọn liên kết lúc này.');
+          errEl.textContent = msg;
+          errEl.classList.remove('hidden');
+          showToast(msg, 'error');
+          return;
+        }
+
+        const created = await res.json();
+        const shortAnchor = document.getElementById('guestResultShortUrl');
+        shortAnchor.textContent = created.shortUrl;
+        shortAnchor.href = created.shortUrl;
+        document.getElementById('guestResultOpenBtn').href = created.shortUrl;
+        document.getElementById('guestResultOriginalUrl').textContent = created.originalUrl;
+        document.getElementById('guestResultExpiresAt').textContent = formatDateVN(created.expiresAt);
+        document.getElementById('guestResultBox').classList.remove('hidden');
+
+        input.value = '';
+        showToast('Đã tạo link rút gọn nhanh thành công!', 'success');
+      } catch (err) {
+        showToast(`Lỗi kết nối API: ${err.message}`, 'error');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('guestResultCopyBtn').addEventListener('click', () => {
+      const url = document.getElementById('guestResultShortUrl').textContent;
+      if (url) copyToClipboard(url);
+    });
+
+    // ==================== SỰ KIỆN ĐĂNG NHẬP / ĐĂNG KÝ / ADMIN ====================
+
+    document.getElementById('openLoginBtn').addEventListener('click', () => openAuthModal('login'));
+    document.getElementById('openRegisterBtn').addEventListener('click', () => openAuthModal('register'));
+    document.getElementById('authTabLogin').addEventListener('click', () => switchAuthTab('login'));
+    document.getElementById('authTabRegister').addEventListener('click', () => switchAuthTab('register'));
+    document.getElementById('openAdminUsersBtn').addEventListener('click', openAdminUsersModal);
+
+    document.getElementById('fillDemoAdminBtn').addEventListener('click', () => {
+      document.getElementById('loginIdentifierInput').value = 'admin';
+      document.getElementById('loginPasswordInput').value = 'Admin@123';
+    });
+
+    document.getElementById('logoutBtn').addEventListener('click', () => {
+      clearAuthState(false);
+      document.getElementById('createResultBox').classList.add('hidden');
+      showToast('Đã đăng xuất thành công!', 'info');
+    });
+
+    document.getElementById('scopeAllBtn').addEventListener('click', () => {
+      adminOnlyMine = false;
+      pagination.page = 1;
+      document.getElementById('scopeAllBtn').className = 'px-3 py-1 rounded-lg bg-white text-indigo-700 shadow-sm transition';
+      document.getElementById('scopeMineBtn').className = 'px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition';
+      updateAuthUI();
+      loadLinks();
+    });
+
+    document.getElementById('scopeMineBtn').addEventListener('click', () => {
+      adminOnlyMine = true;
+      pagination.page = 1;
+      document.getElementById('scopeMineBtn').className = 'px-3 py-1 rounded-lg bg-white text-indigo-700 shadow-sm transition';
+      document.getElementById('scopeAllBtn').className = 'px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition';
+      updateAuthUI();
+      loadLinks();
+    });
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const identifier = document.getElementById('loginIdentifierInput').value.trim();
+      const password = document.getElementById('loginPasswordInput').value;
+      const errEl = document.getElementById('loginErrorMsg');
+      const btn = document.getElementById('loginSubmitBtn');
+
+      errEl.classList.add('hidden');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${getApiRoot()}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier, password }),
+        });
+
+        if (!res.ok) {
+          const msg = await extractApiError(res, 'Đăng nhập thất bại.');
+          errEl.textContent = msg;
+          errEl.classList.remove('hidden');
+          return;
+        }
+
+        const data = await res.json();
+        saveAuthState(data.token, data.user);
+        closeModal('authModal');
+        document.getElementById('loginPasswordInput').value = '';
+        pagination.page = 1;
+        await loadLinks();
+        showToast(`Chào mừng @${data.user.username} (${data.user.role})!`, 'success');
+      } catch (err) {
+        errEl.textContent = `Lỗi kết nối: ${err.message}`;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('registerForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const username = document.getElementById('regUsernameInput').value.trim();
+      const email = document.getElementById('regEmailInput').value.trim();
+      const password = document.getElementById('regPasswordInput').value;
+      const errEl = document.getElementById('registerErrorMsg');
+      const btn = document.getElementById('registerSubmitBtn');
+
+      errEl.classList.add('hidden');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${getApiRoot()}/auth/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, email, password }),
+        });
+
+        if (!res.ok) {
+          const msg = await extractApiError(res, 'Đăng ký thất bại.');
+          errEl.textContent = msg;
+          errEl.classList.remove('hidden');
+          return;
+        }
+
+        const data = await res.json();
+        saveAuthState(data.token, data.user);
+        closeModal('authModal');
+        document.getElementById('regUsernameInput').value = '';
+        document.getElementById('regEmailInput').value = '';
+        document.getElementById('regPasswordInput').value = '';
+        pagination.page = 1;
+        await loadLinks();
+        showToast(`Đăng ký thành công! Xin chào @${data.user.username}!`, 'success');
+      } catch (err) {
+        errEl.textContent = `Lỗi kết nối: ${err.message}`;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     // Khởi chạy ứng dụng
     window.addEventListener('DOMContentLoaded', () => {
       lucide.createIcons();
       loadConfig();
+      loadAuthState();
       loadLinks();
     });
   </script>

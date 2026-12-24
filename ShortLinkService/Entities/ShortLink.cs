@@ -40,6 +40,13 @@ public class ShortLink
     public DateTime? ExpiresAt { get; set; }
 
     /// <summary>
+    /// Khóa ngoại tới chủ sở hữu link (null nếu link cũ trước khi bật phân quyền)
+    /// </summary>
+    public int? OwnerUserId { get; set; }
+
+    public User? OwnerUser { get; set; }
+
+    /// <summary>
     /// Danh sách lịch sử từng lượt click (phục vụ biểu đồ thống kê theo ngày)
     /// </summary>
     public ICollection<ClickLog> ClickLogs { get; set; } = new List<ClickLog>();

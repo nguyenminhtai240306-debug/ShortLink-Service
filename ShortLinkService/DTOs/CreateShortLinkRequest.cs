@@ -13,3 +13,16 @@ public class CreateShortLinkRequest
 
     public DateTime? ExpiresAt { get; set; }
 }
+
+public class PublicShortenRequest
+{
+    public string OriginalUrl { get; set; } = string.Empty;
+}
+
+public class PublicShortenResponse
+{
+    public string ShortCode { get; set; } = string.Empty;
+    public string ShortUrl { get; set; } = string.Empty;
+    public string OriginalUrl { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+}

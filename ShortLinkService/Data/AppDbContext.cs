@@ -9,12 +9,46 @@ public class AppDbContext : DbContext
     {
     }
 
+    public DbSet<User> Users => Set<User>();
     public DbSet<ShortLink> ShortLinks => Set<ShortLink>();
     public DbSet<ClickLog> ClickLogs => Set<ClickLog>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<User>(entity =>
+        {
+            entity.ToTable("Users");
+
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.Username)
+                .IsRequired()
+                .HasMaxLength(50);
+
+            entity.HasIndex(e => e.Username)
+                .IsUnique();
+
+            entity.Property(e => e.Email)
+                .IsRequired()
+                .HasMaxLength(150);
+
+            entity.HasIndex(e => e.Email)
+                .IsUnique();
+
+            entity.Property(e => e.PasswordHash)
+                .IsRequired()
+                .HasMaxLength(256);
+
+            entity.Property(e => e.Role)
+                .IsRequired()
+                .HasMaxLength(20)
+                .HasDefaultValue(UserRoles.User);
+
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("GETUTCDATE()");
+        });
 
         modelBuilder.Entity<ShortLink>(entity =>
         {
@@ -45,10 +79,16 @@ public class AppDbContext : DbContext
             entity.Property(e => e.CreatedAt)
                 .HasDefaultValueSql("GETUTCDATE()");
 
-            // Index hỗ trợ phân trang, lọc trạng thái và sắp xếp nhanh trên hàng triệu bản ghi
+            // Index hỗ trợ phân trang, lọc trạng thái, sắp xếp và lọc theo chủ sở hữu trên hàng triệu bản ghi
             entity.HasIndex(e => e.CreatedAt);
             entity.HasIndex(e => e.ClickCount);
             entity.HasIndex(e => e.IsActive);
+            entity.HasIndex(e => e.OwnerUserId);
+
+            entity.HasOne(e => e.OwnerUser)
+                .WithMany(u => u.ShortLinks)
+                .HasForeignKey(e => e.OwnerUserId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<ClickLog>(entity =>

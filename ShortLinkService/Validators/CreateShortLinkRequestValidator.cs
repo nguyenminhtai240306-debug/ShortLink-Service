@@ -38,3 +38,16 @@ public class CreateShortLinkRequestValidator : AbstractValidator<CreateShortLink
         });
     }
 }
+
+public class PublicShortenRequestValidator : AbstractValidator<PublicShortenRequest>
+{
+    public PublicShortenRequestValidator()
+    {
+        RuleFor(x => x.OriginalUrl)
+            .Cascade(CascadeMode.Stop)
+            .NotEmpty().WithMessage("URL gốc không được để trống.")
+            .MaximumLength(2048).WithMessage("URL gốc tối đa 2048 ký tự.")
+            .Must(ShortLinkValidationRules.IsValidHttpUrl)
+            .WithMessage("URL gốc không hợp lệ. URL phải bắt đầu bằng http:// hoặc https://.");
+    }
+}

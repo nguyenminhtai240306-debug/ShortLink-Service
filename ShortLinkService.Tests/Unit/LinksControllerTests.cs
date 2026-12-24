@@ -1,8 +1,10 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using ShortLinkService.Controllers;
 using ShortLinkService.DTOs;
+using ShortLinkService.Entities;
 using ShortLinkService.Services;
 
 namespace ShortLinkService.Tests.Unit;
@@ -12,12 +14,22 @@ public class LinksControllerTests
     private readonly Mock<IShortLinkService> _mockService;
     private readonly LinksController _linksController;
     private readonly RedirectController _redirectController;
+    private readonly UserContext _defaultUser = new(1, false);
 
     public LinksControllerTests()
     {
         _mockService = new Mock<IShortLinkService>();
 
-        var httpContext = new DefaultHttpContext();
+        var claims = new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, "1"),
+            new Claim(ClaimTypes.Name, "user1"),
+            new Claim(ClaimTypes.Role, UserRoles.User)
+        };
+        var httpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth"))
+        };
         httpContext.Request.Scheme = "http";
         httpContext.Request.Host = new HostString("localhost", 5022);
 
@@ -41,7 +53,7 @@ public class LinksControllerTests
         };
 
         _mockService
-            .Setup(s => s.GetAllAsync("http://localhost:5022", null, null, null))
+            .Setup(s => s.GetAllAsync("http://localhost:5022", _defaultUser, null, null, null, false))
             .ReturnsAsync(sample);
 
         var actionResult = await _linksController.GetAll();
@@ -56,12 +68,26 @@ public class LinksControllerTests
     public async Task GetById_WhenNotFound_ShouldReturn404()
     {
         _mockService
-            .Setup(s => s.GetByIdAsync(999, "http://localhost:5022"))
-            .ReturnsAsync((ShortLinkResponse?)null);
+            .Setup(s => s.GetByIdAsync(999, "http://localhost:5022", _defaultUser))
+            .ReturnsAsync(new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "Không tìm thấy", StatusCode: 404));
 
         var actionResult = await _linksController.GetById(999);
 
-        Assert.IsType<NotFoundObjectResult>(actionResult.Result);
+        var statusResult = Assert.IsType<ObjectResult>(actionResult.Result);
+        Assert.Equal(StatusCodes.Status404NotFound, statusResult.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetById_WhenForbidden_ShouldReturn403()
+    {
+        _mockService
+            .Setup(s => s.GetByIdAsync(2, "http://localhost:5022", _defaultUser))
+            .ReturnsAsync(new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "Không có quyền", StatusCode: 403));
+
+        var actionResult = await _linksController.GetById(2);
+
+        var statusResult = Assert.IsType<ObjectResult>(actionResult.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, statusResult.StatusCode);
     }
 
     [Fact]
@@ -69,8 +95,8 @@ public class LinksControllerTests
     {
         var req = new CreateShortLinkRequest { OriginalUrl = "https://example.com", ShortCode = "dup-code" };
         _mockService
-            .Setup(s => s.CreateAsync(req, "http://localhost:5022"))
-            .ReturnsAsync(new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "Mã đã tồn tại", StatusCode: 409));
+            .Setup(s => s.CreateAsync(req, "http://localhost:5022", _defaultUser))
+            .ReturnsAsync(new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "Mã đã tồn tại", StatusCode: 409, SuggestedShortCode: "dup-code-2"));
 
         var actionResult = await _linksController.Create(req);
 
@@ -81,7 +107,9 @@ public class LinksControllerTests
     [Fact]
     public async Task Delete_WhenFound_ShouldReturn204NoContent()
     {
-        _mockService.Setup(s => s.DeleteAsync(1)).ReturnsAsync(true);
+        _mockService
+            .Setup(s => s.DeleteAsync(1, _defaultUser))
+            .ReturnsAsync(new ServiceResult<bool>(true, Data: true, StatusCode: 204));
 
         var result = await _linksController.Delete(1);
 

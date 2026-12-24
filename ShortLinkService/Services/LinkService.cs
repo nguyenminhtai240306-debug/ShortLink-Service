@@ -25,11 +25,17 @@ public class LinkService : IShortLinkService
         _logger = logger;
     }
 
-    public async Task<List<ShortLinkResponse>> GetAllAsync(string baseUrl, string? search = null, string? status = null, string? sort = null)
+    public async Task<List<ShortLinkResponse>> GetAllAsync(
+        string baseUrl,
+        UserContext currentUser,
+        string? search = null,
+        string? status = null,
+        string? sort = null,
+        bool onlyMine = false)
     {
-        var query = BuildFilteredQuery(search, status, sort);
+        var query = BuildFilteredQuery(currentUser, search, status, sort, onlyMine);
 
-        var items = await query.ToListAsync();
+        var items = await query.Include(x => x.OwnerUser).ToListAsync();
         if (items.Count == 0)
         {
             return new List<ShortLinkResponse>();
@@ -44,20 +50,23 @@ public class LinkService : IShortLinkService
 
     public async Task<PagedShortLinksResponse> GetPagedAsync(
         string baseUrl,
+        UserContext currentUser,
         int page = 1,
         int pageSize = 10,
         string? search = null,
         string? status = null,
-        string? sort = null)
+        string? sort = null,
+        bool onlyMine = false)
     {
         var normalizedPageSize = Math.Clamp(pageSize, 1, MaxPageSize);
-        var query = BuildFilteredQuery(search, status, sort);
+        var query = BuildFilteredQuery(currentUser, search, status, sort, onlyMine);
 
         var totalItems = await query.CountAsync();
         var totalPages = totalItems == 0 ? 1 : (int)Math.Ceiling(totalItems / (double)normalizedPageSize);
         var normalizedPage = Math.Clamp(page, 1, totalPages);
 
         var items = await query
+            .Include(x => x.OwnerUser)
             .Skip((normalizedPage - 1) * normalizedPageSize)
             .Take(normalizedPageSize)
             .ToListAsync();
@@ -78,18 +87,19 @@ public class LinkService : IShortLinkService
         };
     }
 
-    public async Task<ShortLinkSummaryResponse> GetSummaryAsync()
+    public async Task<ShortLinkSummaryResponse> GetSummaryAsync(UserContext currentUser, bool onlyMine = false)
     {
-        var totalLinks = await _dbContext.ShortLinks.AsNoTracking().CountAsync();
+        var query = ApplyScopeFilter(_dbContext.ShortLinks.AsNoTracking(), currentUser, onlyMine);
+
+        var totalLinks = await query.CountAsync();
         if (totalLinks == 0)
         {
             return new ShortLinkSummaryResponse();
         }
 
-        var activeLinks = await _dbContext.ShortLinks.AsNoTracking().CountAsync(x => x.IsActive);
-        var totalClicks = await _dbContext.ShortLinks.AsNoTracking().SumAsync(x => (long)x.ClickCount);
-        var topLink = await _dbContext.ShortLinks
-            .AsNoTracking()
+        var activeLinks = await query.CountAsync(x => x.IsActive);
+        var totalClicks = await query.SumAsync(x => (long)x.ClickCount);
+        var topLink = await query
             .OrderByDescending(x => x.ClickCount)
             .ThenByDescending(x => x.CreatedAt)
             .Select(x => new { x.ShortCode, x.ClickCount })
@@ -180,19 +190,39 @@ public class LinkService : IShortLinkService
         };
     }
 
-    public async Task<ShortLinkResponse?> GetByIdAsync(int id, string baseUrl)
+    public async Task<ServiceResult<ShortLinkResponse>> GetByIdAsync(int id, string baseUrl, UserContext currentUser)
     {
-        var item = await _dbContext.ShortLinks.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
-        if (item is null) return null;
+        var item = await _dbContext.ShortLinks
+            .AsNoTracking()
+            .Include(x => x.OwnerUser)
+            .FirstOrDefaultAsync(x => x.Id == id);
+
+        if (item is null)
+        {
+            return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: $"Không tìm thấy liên kết với Id = {id}.", StatusCode: 404);
+        }
+
+        if (!CanAccess(item, currentUser))
+        {
+            return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "Bạn không có quyền xem liên kết của người dùng khác.", StatusCode: 403);
+        }
 
         var dailyClicksMap = await GetDailyClicksMapAsync(new List<int> { item.Id });
-        return MapToResponse(item, baseUrl, dailyClicksMap.GetValueOrDefault(item.Id) ?? new int[7]);
+        return new ServiceResult<ShortLinkResponse>(true, Data: MapToResponse(item, baseUrl, dailyClicksMap.GetValueOrDefault(item.Id) ?? new int[7]), StatusCode: 200);
     }
 
-    public async Task<ShortLinkStatsResponse?> GetStatsAsync(int id)
+    public async Task<ServiceResult<ShortLinkStatsResponse>> GetStatsAsync(int id, UserContext currentUser)
     {
         var item = await _dbContext.ShortLinks.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
-        if (item is null) return null;
+        if (item is null)
+        {
+            return new ServiceResult<ShortLinkStatsResponse>(false, ErrorMessage: $"Không tìm thấy liên kết với Id = {id}.", StatusCode: 404);
+        }
+
+        if (!CanAccess(item, currentUser))
+        {
+            return new ServiceResult<ShortLinkStatsResponse>(false, ErrorMessage: "Bạn không có quyền xem thống kê liên kết của người dùng khác.", StatusCode: 403);
+        }
 
         var dailyClicksMap = await GetDailyClicksMapAsync(new List<int> { item.Id });
         var counts = dailyClicksMap.GetValueOrDefault(item.Id) ?? new int[7];
@@ -209,17 +239,17 @@ public class LinkService : IShortLinkService
             });
         }
 
-        return new ShortLinkStatsResponse
+        return new ServiceResult<ShortLinkStatsResponse>(true, Data: new ShortLinkStatsResponse
         {
             Id = item.Id,
             ShortCode = item.ShortCode,
             OriginalUrl = item.OriginalUrl,
             TotalClicks = item.ClickCount,
             Last7Days = last7Days
-        };
+        }, StatusCode: 200);
     }
 
-    public async Task<ServiceResult<ShortLinkResponse>> CreateAsync(CreateShortLinkRequest request, string baseUrl)
+    public async Task<ServiceResult<ShortLinkResponse>> CreateAsync(CreateShortLinkRequest request, string baseUrl, UserContext currentUser)
     {
         var originalUrl = request.OriginalUrl.Trim();
         if (!ShortLinkValidationRules.IsValidHttpUrl(originalUrl))
@@ -256,6 +286,12 @@ public class LinkService : IShortLinkService
             shortCode = await GenerateUniqueCodeAsync();
         }
 
+        var ownerUsername = await _dbContext.Users
+            .AsNoTracking()
+            .Where(u => u.Id == currentUser.UserId)
+            .Select(u => u.Username)
+            .FirstOrDefaultAsync();
+
         // Bảo vệ chống trùng kể cả khi nhiều request tạo đồng thời (race condition với UNIQUE INDEX SQL Server)
         for (int attempt = 0; attempt < MaxCreateRetries; attempt++)
         {
@@ -265,6 +301,7 @@ public class LinkService : IShortLinkService
                 OriginalUrl = originalUrl,
                 Title = string.IsNullOrWhiteSpace(request.Title) ? null : request.Title.Trim(),
                 ExpiresAt = NormalizeExpiresAt(request.ExpiresAt),
+                OwnerUserId = currentUser.UserId > 0 ? currentUser.UserId : null,
                 IsActive = true,
                 ClickCount = 0,
                 CreatedAt = DateTime.UtcNow
@@ -276,9 +313,9 @@ public class LinkService : IShortLinkService
                 await _dbContext.SaveChangesAsync();
 
                 await _cache.SetAsync(ToCachedItem(entity));
-                _logger.LogInformation("Đã tạo ShortLink Id={Id}, ShortCode={ShortCode} -> {OriginalUrl}", entity.Id, entity.ShortCode, entity.OriginalUrl);
+                _logger.LogInformation("UserId={UserId} đã tạo ShortLink Id={Id}, ShortCode={ShortCode} -> {OriginalUrl}", currentUser.UserId, entity.Id, entity.ShortCode, entity.OriginalUrl);
 
-                var response = MapToResponse(entity, baseUrl, new int[7]);
+                var response = MapToResponse(entity, baseUrl, new int[7], ownerUsername);
                 return new ServiceResult<ShortLinkResponse>(true, Data: response, StatusCode: 201);
             }
             catch (DbUpdateException ex)
@@ -296,7 +333,6 @@ public class LinkService : IShortLinkService
                         SuggestedShortCode: suggested);
                 }
 
-                // Nếu là mã tự sinh bị trùng do request song song -> sinh mã mới khác và thử lại
                 _logger.LogWarning(ex, "Mã tự sinh {ShortCode} bị xung đột đồng thời (lần {Attempt}), tự sinh mã khác...", shortCode, attempt + 1);
                 shortCode = await GenerateUniqueCodeAsync();
             }
@@ -305,12 +341,73 @@ public class LinkService : IShortLinkService
         return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "Không thể sinh mã rút gọn duy nhất lúc này. Vui lòng thử lại.", StatusCode: 500);
     }
 
-    public async Task<ServiceResult<ShortLinkResponse>> UpdateAsync(int id, UpdateShortLinkRequest request, string baseUrl)
+    public async Task<ServiceResult<PublicShortenResponse>> CreatePublicAsync(PublicShortenRequest request, string baseUrl)
     {
-        var entity = await _dbContext.ShortLinks.FirstOrDefaultAsync(x => x.Id == id);
+        var originalUrl = request.OriginalUrl.Trim();
+        if (!ShortLinkValidationRules.IsValidHttpUrl(originalUrl))
+        {
+            return new ServiceResult<PublicShortenResponse>(false, ErrorMessage: "URL gốc không hợp lệ. URL phải bắt đầu bằng http:// hoặc https://.", StatusCode: 400);
+        }
+
+        var expiresAt = DateTime.UtcNow.AddDays(7);
+        var shortCode = await GenerateUniqueCodeAsync();
+
+        for (int attempt = 0; attempt < MaxCreateRetries; attempt++)
+        {
+            var entity = new ShortLink
+            {
+                ShortCode = shortCode,
+                OriginalUrl = originalUrl,
+                Title = null,
+                ExpiresAt = expiresAt,
+                OwnerUserId = null,
+                IsActive = true,
+                ClickCount = 0,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            _dbContext.ShortLinks.Add(entity);
+            try
+            {
+                await _dbContext.SaveChangesAsync();
+                await _cache.SetAsync(ToCachedItem(entity));
+
+                _logger.LogInformation("Khách vãng lai tạo link nhanh ShortCode={ShortCode} -> {OriginalUrl} (hết hạn {ExpiresAt})", entity.ShortCode, entity.OriginalUrl, expiresAt);
+
+                return new ServiceResult<PublicShortenResponse>(true, Data: new PublicShortenResponse
+                {
+                    ShortCode = entity.ShortCode,
+                    ShortUrl = $"{baseUrl.TrimEnd('/')}/{entity.ShortCode}",
+                    OriginalUrl = entity.OriginalUrl,
+                    ExpiresAt = expiresAt
+                }, StatusCode: 201);
+            }
+            catch (DbUpdateException ex)
+            {
+                _dbContext.Entry(entity).State = EntityState.Detached;
+                _logger.LogWarning(ex, "Xung đột mã tự sinh cho khách vãng lai ({ShortCode}), thử lại lần {Attempt}...", shortCode, attempt + 1);
+                shortCode = await GenerateUniqueCodeAsync();
+            }
+        }
+
+        return new ServiceResult<PublicShortenResponse>(false, ErrorMessage: "Không thể sinh mã rút gọn lúc này. Vui lòng thử lại.", StatusCode: 500);
+    }
+
+    public async Task<ServiceResult<ShortLinkResponse>> UpdateAsync(int id, UpdateShortLinkRequest request, string baseUrl, UserContext currentUser)
+    {
+        var entity = await _dbContext.ShortLinks
+            .Include(x => x.OwnerUser)
+            .FirstOrDefaultAsync(x => x.Id == id);
+
         if (entity is null)
         {
             return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: $"Không tìm thấy liên kết với Id = {id}.", StatusCode: 404);
+        }
+
+        if (!CanAccess(entity, currentUser))
+        {
+            _logger.LogWarning("Từ chối cập nhật (403): UserId={UserId} cố sửa link Id={Id} của OwnerUserId={OwnerId}", currentUser.UserId, id, entity.OwnerUserId);
+            return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "Bạn không có quyền chỉnh sửa liên kết của người dùng khác.", StatusCode: 403);
         }
 
         var originalUrl = request.OriginalUrl.Trim();
@@ -363,41 +460,60 @@ public class LinkService : IShortLinkService
                 SuggestedShortCode: suggested);
         }
 
-        // Xóa cache mã cũ (nếu đổi alias) và cập nhật cache cho mã mới
         if (!string.Equals(previousShortCode, entity.ShortCode, StringComparison.OrdinalIgnoreCase))
         {
             await _cache.RemoveAsync(previousShortCode);
         }
         await _cache.SetAsync(ToCachedItem(entity));
 
-        _logger.LogInformation("Đã cập nhật ShortLink Id={Id}, ShortCode={ShortCode}", entity.Id, entity.ShortCode);
+        _logger.LogInformation("UserId={UserId} đã cập nhật ShortLink Id={Id}, ShortCode={ShortCode}", currentUser.UserId, entity.Id, entity.ShortCode);
 
         var dailyClicksMap = await GetDailyClicksMapAsync(new List<int> { entity.Id });
         var response = MapToResponse(entity, baseUrl, dailyClicksMap.GetValueOrDefault(entity.Id) ?? new int[7]);
         return new ServiceResult<ShortLinkResponse>(true, Data: response, StatusCode: 200);
     }
 
-    public async Task<ShortLinkResponse?> ToggleStatusAsync(int id, string baseUrl)
+    public async Task<ServiceResult<ShortLinkResponse>> ToggleStatusAsync(int id, string baseUrl, UserContext currentUser)
     {
-        var entity = await _dbContext.ShortLinks.FirstOrDefaultAsync(x => x.Id == id);
-        if (entity is null) return null;
+        var entity = await _dbContext.ShortLinks
+            .Include(x => x.OwnerUser)
+            .FirstOrDefaultAsync(x => x.Id == id);
+
+        if (entity is null)
+        {
+            return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: $"Không tìm thấy liên kết với Id = {id}.", StatusCode: 404);
+        }
+
+        if (!CanAccess(entity, currentUser))
+        {
+            _logger.LogWarning("Từ chối đổi trạng thái (403): UserId={UserId} cố thao tác link Id={Id} của OwnerUserId={OwnerId}", currentUser.UserId, id, entity.OwnerUserId);
+            return new ServiceResult<ShortLinkResponse>(false, ErrorMessage: "Bạn không có quyền thay đổi trạng thái liên kết của người dùng khác.", StatusCode: 403);
+        }
 
         entity.IsActive = !entity.IsActive;
         await _dbContext.SaveChangesAsync();
 
-        // Xóa cache ngay để trạng thái tạm ngưng/kích hoạt có hiệu lực tức thì
         await _cache.RemoveAsync(entity.ShortCode);
 
-        _logger.LogInformation("Đã đổi trạng thái ShortLink Id={Id} ({ShortCode}) -> IsActive={IsActive}", entity.Id, entity.ShortCode, entity.IsActive);
+        _logger.LogInformation("UserId={UserId} đã đổi trạng thái ShortLink Id={Id} ({ShortCode}) -> IsActive={IsActive}", currentUser.UserId, entity.Id, entity.ShortCode, entity.IsActive);
 
         var dailyClicksMap = await GetDailyClicksMapAsync(new List<int> { entity.Id });
-        return MapToResponse(entity, baseUrl, dailyClicksMap.GetValueOrDefault(entity.Id) ?? new int[7]);
+        return new ServiceResult<ShortLinkResponse>(true, Data: MapToResponse(entity, baseUrl, dailyClicksMap.GetValueOrDefault(entity.Id) ?? new int[7]), StatusCode: 200);
     }
 
-    public async Task<bool> DeleteAsync(int id)
+    public async Task<ServiceResult<bool>> DeleteAsync(int id, UserContext currentUser)
     {
         var entity = await _dbContext.ShortLinks.FirstOrDefaultAsync(x => x.Id == id);
-        if (entity is null) return false;
+        if (entity is null)
+        {
+            return new ServiceResult<bool>(false, ErrorMessage: $"Không tìm thấy liên kết với Id = {id}.", StatusCode: 404);
+        }
+
+        if (!CanAccess(entity, currentUser))
+        {
+            _logger.LogWarning("Từ chối xóa (403): UserId={UserId} cố xóa link Id={Id} của OwnerUserId={OwnerId}", currentUser.UserId, id, entity.OwnerUserId);
+            return new ServiceResult<bool>(false, ErrorMessage: "Bạn không có quyền xóa liên kết của người dùng khác.", StatusCode: 403);
+        }
 
         var deletedCode = entity.ShortCode;
         _dbContext.ShortLinks.Remove(entity);
@@ -405,8 +521,8 @@ public class LinkService : IShortLinkService
 
         await _cache.RemoveAsync(deletedCode);
 
-        _logger.LogInformation("Đã xóa ShortLink Id={Id} ({ShortCode})", entity.Id, deletedCode);
-        return true;
+        _logger.LogInformation("UserId={UserId} đã xóa ShortLink Id={Id} ({ShortCode})", currentUser.UserId, entity.Id, deletedCode);
+        return new ServiceResult<bool>(true, Data: true, StatusCode: 204);
     }
 
     public async Task<RedirectResult> ResolveAndTrackClickAsync(string shortCode, string? ipAddress, string? userAgent, string? referer)
@@ -471,9 +587,24 @@ public class LinkService : IShortLinkService
         return new RedirectResult(true, entity.OriginalUrl);
     }
 
-    private IQueryable<ShortLink> BuildFilteredQuery(string? search, string? status, string? sort)
+    private static bool CanAccess(ShortLink entity, UserContext currentUser)
     {
-        var query = _dbContext.ShortLinks.AsNoTracking().AsQueryable();
+        return currentUser.IsAdmin || entity.OwnerUserId == currentUser.UserId;
+    }
+
+    private static IQueryable<ShortLink> ApplyScopeFilter(IQueryable<ShortLink> query, UserContext currentUser, bool onlyMine)
+    {
+        if (!currentUser.IsAdmin || onlyMine)
+        {
+            return query.Where(x => x.OwnerUserId == currentUser.UserId);
+        }
+
+        return query;
+    }
+
+    private IQueryable<ShortLink> BuildFilteredQuery(UserContext currentUser, string? search, string? status, string? sort, bool onlyMine)
+    {
+        var query = ApplyScopeFilter(_dbContext.ShortLinks.AsNoTracking(), currentUser, onlyMine);
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -481,7 +612,8 @@ public class LinkService : IShortLinkService
             query = query.Where(x =>
                 x.ShortCode.Contains(term) ||
                 x.OriginalUrl.Contains(term) ||
-                (x.Title != null && x.Title.Contains(term)));
+                (x.Title != null && x.Title.Contains(term)) ||
+                (currentUser.IsAdmin && x.OwnerUser != null && x.OwnerUser.Username.Contains(term)));
         }
 
         if (string.Equals(status, "active", StringComparison.OrdinalIgnoreCase))
@@ -560,10 +692,6 @@ public class LinkService : IShortLinkService
         return result;
     }
 
-    /// <summary>
-    /// Sinh mã rút gọn ngẫu nhiên đảm bảo không trùng trong DB và không trùng từ khóa hệ thống.
-    /// Tự động tăng độ dài (6 -> 7 -> 8 -> 10 ký tự) khi dữ liệu lên hàng triệu bản ghi.
-    /// </summary>
     private async Task<string> GenerateUniqueCodeAsync()
     {
         int[] lengths = [DefaultCodeLength, 7, 8, 10];
@@ -580,7 +708,6 @@ public class LinkService : IShortLinkService
             }
         }
 
-        // Fallback cuối cùng bằng 12 ký tự (62^12 tổ hợp) và vẫn kiểm tra DB
         while (true)
         {
             var fallback = GenerateRandomCode(12);
@@ -591,12 +718,8 @@ public class LinkService : IShortLinkService
         }
     }
 
-    /// <summary>
-    /// Gợi ý mã rút gọn chưa bị trùng dựa trên alias người dùng muốn đặt (vd: sale -> sale-2 hoặc sale-a9k)
-    /// </summary>
     private async Task<string> SuggestAvailableShortCodeAsync(string baseCode)
     {
-        // Đảm bảo tổng độ dài sau khi thêm hậu tố không vượt quá 40 ký tự
         var prefix = baseCode.Length > 34 ? baseCode[..34] : baseCode;
 
         for (int suffix = 2; suffix <= 9; suffix++)
@@ -653,7 +776,6 @@ public class LinkService : IShortLinkService
     {
         if (!expiresAt.HasValue) return null;
 
-        // Nếu người dùng chỉ chọn ngày (00:00:00), tính hết hạn vào cuối ngày đó (23:59:59 UTC)
         var dt = expiresAt.Value;
         if (dt.TimeOfDay == TimeSpan.Zero)
         {
@@ -663,7 +785,7 @@ public class LinkService : IShortLinkService
         return dt.Kind == DateTimeKind.Utc ? dt : dt.ToUniversalTime();
     }
 
-    private static ShortLinkResponse MapToResponse(ShortLink entity, string baseUrl, int[] dailyClicks)
+    private static ShortLinkResponse MapToResponse(ShortLink entity, string baseUrl, int[] dailyClicks, string? overrideOwnerUsername = null)
     {
         return new ShortLinkResponse
         {
@@ -676,6 +798,8 @@ public class LinkService : IShortLinkService
             IsActive = entity.IsActive,
             CreatedAt = entity.CreatedAt,
             ExpiresAt = entity.ExpiresAt,
+            OwnerUserId = entity.OwnerUserId,
+            OwnerUsername = overrideOwnerUsername ?? entity.OwnerUser?.Username,
             DailyClicks = dailyClicks
         };
     }

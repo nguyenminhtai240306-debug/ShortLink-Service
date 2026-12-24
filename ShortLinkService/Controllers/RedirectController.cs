@@ -1,9 +1,11 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ShortLinkService.Services;
 
 namespace ShortLinkService.Controllers;
 
 [ApiController]
+[AllowAnonymous]
 public class RedirectController : ControllerBase
 {
     private readonly IShortLinkService _linkService;

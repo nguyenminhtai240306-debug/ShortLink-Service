@@ -88,6 +88,9 @@ namespace ShortLinkService.Migrations
                         .HasMaxLength(2048)
                         .HasColumnType("nvarchar(2048)");
 
+                    b.Property<int?>("OwnerUserId")
+                        .HasColumnType("int");
+
                     b.Property<string>("ShortCode")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -105,10 +108,58 @@ namespace ShortLinkService.Migrations
 
                     b.HasIndex("IsActive");
 
+                    b.HasIndex("OwnerUserId");
+
                     b.HasIndex("ShortCode")
                         .IsUnique();
 
                     b.ToTable("ShortLinks", (string)null);
+                });
+
+            modelBuilder.Entity("ShortLinkService.Entities.User", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("User");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Email")
+                        .IsUnique();
+
+                    b.HasIndex("Username")
+                        .IsUnique();
+
+                    b.ToTable("Users", (string)null);
                 });
 
             modelBuilder.Entity("ShortLinkService.Entities.ClickLog", b =>
@@ -124,7 +175,22 @@ namespace ShortLinkService.Migrations
 
             modelBuilder.Entity("ShortLinkService.Entities.ShortLink", b =>
                 {
+                    b.HasOne("ShortLinkService.Entities.User", "OwnerUser")
+                        .WithMany("ShortLinks")
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("OwnerUser");
+                });
+
+            modelBuilder.Entity("ShortLinkService.Entities.ShortLink", b =>
+                {
                     b.Navigation("ClickLogs");
+                });
+
+            modelBuilder.Entity("ShortLinkService.Entities.User", b =>
+                {
+                    b.Navigation("ShortLinks");
                 });
 #pragma warning restore 612, 618
         }

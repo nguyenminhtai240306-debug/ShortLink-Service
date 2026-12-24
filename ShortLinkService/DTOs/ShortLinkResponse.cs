@@ -11,6 +11,8 @@ public class ShortLinkResponse
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? ExpiresAt { get; set; }
+    public int? OwnerUserId { get; set; }
+    public string? OwnerUsername { get; set; }
 
     /// <summary>
     /// Mảng 7 số lượt click tương ứng 7 ngày gần nhất (từ 6 ngày trước đến hôm nay)

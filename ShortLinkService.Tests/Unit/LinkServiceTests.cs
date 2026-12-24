@@ -10,6 +10,10 @@ namespace ShortLinkService.Tests.Unit;
 
 public class LinkServiceTests
 {
+    private static readonly UserContext UserA = new(1, false);
+    private static readonly UserContext UserB = new(2, false);
+    private static readonly UserContext Admin = new(99, true);
+
     private static (LinkService service, AppDbContext db, Mock<IShortLinkCache> cacheMock) CreateSut()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -32,37 +36,87 @@ public class LinkServiceTests
         {
             OriginalUrl = "https://learn.microsoft.com/en-us/ef/core/",
             Title = "EF Core"
-        }, "http://localhost:5022");
+        }, "http://localhost:5022", UserA);
 
         Assert.True(result.Success);
         Assert.Equal(201, result.StatusCode);
         Assert.NotNull(result.Data);
         Assert.Equal(6, result.Data!.ShortCode.Length);
+        Assert.Equal(UserA.UserId, result.Data.OwnerUserId);
         Assert.Equal($"http://localhost:5022/{result.Data.ShortCode}", result.Data.ShortUrl);
         Assert.Equal(1, await db.ShortLinks.CountAsync());
         cacheMock.Verify(c => c.SetAsync(It.Is<CachedShortLink>(x => x.ShortCode == result.Data.ShortCode), null), Times.Once);
     }
 
     [Fact]
-    public async Task CreateAsync_DuplicateShortCode_Returns409()
+    public async Task CreateAsync_DuplicateShortCode_Returns409WithUniqueSuggestedCode()
     {
         var (service, db, _) = CreateSut();
         await using var _ = db;
 
         await service.CreateAsync(new CreateShortLinkRequest
         {
-            OriginalUrl = "https://example.com/1",
-            ShortCode = "same-code"
-        }, "http://localhost:5022");
+            OriginalUrl = "https://example.com/same-url",
+            ShortCode = "sale"
+        }, "http://localhost:5022", UserA);
 
         var duplicate = await service.CreateAsync(new CreateShortLinkRequest
         {
-            OriginalUrl = "https://example.com/2",
-            ShortCode = "same-code"
-        }, "http://localhost:5022");
+            OriginalUrl = "https://example.com/same-url",
+            ShortCode = "sale"
+        }, "http://localhost:5022", UserB);
 
         Assert.False(duplicate.Success);
         Assert.Equal(409, duplicate.StatusCode);
+        Assert.Equal("sale-2", duplicate.SuggestedShortCode);
+
+        // Dùng mã gợi ý với cùng URL gốc -> tạo thành công 201 (cho phép trùng URL gốc)
+        var createdWithSuggested = await service.CreateAsync(new CreateShortLinkRequest
+        {
+            OriginalUrl = "https://example.com/same-url",
+            ShortCode = duplicate.SuggestedShortCode
+        }, "http://localhost:5022", UserB);
+
+        Assert.True(createdWithSuggested.Success);
+        Assert.Equal(201, createdWithSuggested.StatusCode);
+        Assert.Equal("sale-2", createdWithSuggested.Data!.ShortCode);
+    }
+
+    [Fact]
+    public async Task OwnershipIsolation_UserBCannotModifyUserALink_ButAdminCan()
+    {
+        var (service, db, _) = CreateSut();
+        await using var _ = db;
+
+        var createdByA = await service.CreateAsync(new CreateShortLinkRequest
+        {
+            OriginalUrl = "https://example.com/private-a",
+            ShortCode = "owner-a-1"
+        }, "http://localhost:5022", UserA);
+
+        var linkId = createdByA.Data!.Id;
+
+        // User B không thấy link của User A trong danh sách phân trang
+        var userBPaged = await service.GetPagedAsync("http://localhost:5022", UserB);
+        Assert.Empty(userBPaged.Items);
+
+        // User B cố sửa / tạm ngưng / xóa -> 403 Forbidden
+        var toggleByB = await service.ToggleStatusAsync(linkId, "http://localhost:5022", UserB);
+        var deleteByB = await service.DeleteAsync(linkId, UserB);
+        Assert.Equal(403, toggleByB.StatusCode);
+        Assert.Equal(403, deleteByB.StatusCode);
+
+        // Admin thấy link của User A và có quyền tạm ngưng / xóa
+        var adminPaged = await service.GetPagedAsync("http://localhost:5022", Admin);
+        Assert.Single(adminPaged.Items);
+
+        var toggleByAdmin = await service.ToggleStatusAsync(linkId, "http://localhost:5022", Admin);
+        Assert.True(toggleByAdmin.Success);
+        Assert.False(toggleByAdmin.Data!.IsActive);
+
+        var deleteByAdmin = await service.DeleteAsync(linkId, Admin);
+        Assert.True(deleteByAdmin.Success);
+        Assert.Equal(204, deleteByAdmin.StatusCode);
     }
 
     [Fact]
@@ -75,7 +129,7 @@ public class LinkServiceTests
         {
             OriginalUrl = "https://dotnet.microsoft.com/",
             ShortCode = "track-me"
-        }, "http://localhost:5022");
+        }, "http://localhost:5022", UserA);
 
         cacheMock.Invocations.Clear();
         cacheMock.Setup(c => c.GetByCodeAsync("track-me")).ReturnsAsync((CachedShortLink?)null);
@@ -86,10 +140,10 @@ public class LinkServiceTests
         Assert.Equal("https://dotnet.microsoft.com/", redirect.OriginalUrl);
         cacheMock.Verify(c => c.SetAsync(It.Is<CachedShortLink>(x => x.ShortCode == "track-me"), null), Times.Once);
 
-        var updated = await service.GetByIdAsync(created.Data!.Id, "http://localhost:5022");
-        Assert.NotNull(updated);
-        Assert.Equal(1, updated!.Clicks);
-        Assert.Equal(1, updated.DailyClicks[6]);
+        var updated = await service.GetByIdAsync(created.Data!.Id, "http://localhost:5022", UserA);
+        Assert.True(updated.Success);
+        Assert.Equal(1, updated.Data!.Clicks);
+        Assert.Equal(1, updated.Data.DailyClicks[6]);
         Assert.Equal(1, await db.ClickLogs.CountAsync());
     }
 
@@ -103,6 +157,7 @@ public class LinkServiceTests
         {
             ShortCode = "cached-1",
             OriginalUrl = "https://redis.io/",
+            OwnerUserId = UserA.UserId,
             IsActive = true
         };
         db.ShortLinks.Add(entity);
@@ -131,10 +186,10 @@ public class LinkServiceTests
         {
             OriginalUrl = "https://example.com",
             ShortCode = "inv-code"
-        }, "http://localhost:5022");
+        }, "http://localhost:5022", UserA);
 
-        await service.ToggleStatusAsync(created.Data!.Id, "http://localhost:5022");
-        await service.DeleteAsync(created.Data.Id);
+        await service.ToggleStatusAsync(created.Data!.Id, "http://localhost:5022", UserA);
+        await service.DeleteAsync(created.Data.Id, UserA);
 
         cacheMock.Verify(c => c.RemoveAsync("inv-code"), Times.Exactly(2));
     }
@@ -149,6 +204,7 @@ public class LinkServiceTests
         {
             ShortCode = "old-link",
             OriginalUrl = "https://example.com",
+            OwnerUserId = UserA.UserId,
             IsActive = true,
             ExpiresAt = DateTime.UtcNow.AddHours(-1)
         });
@@ -158,40 +214,6 @@ public class LinkServiceTests
 
         Assert.False(result.Success);
         Assert.Equal(RedirectFailureReason.Expired, result.Reason);
-    }
-
-    [Fact]
-    public async Task CreateAsync_DuplicateShortCode_Returns409WithUniqueSuggestedCode()
-    {
-        var (service, db, _) = CreateSut();
-        await using var _ = db;
-
-        await service.CreateAsync(new CreateShortLinkRequest
-        {
-            OriginalUrl = "https://example.com/same-url",
-            ShortCode = "sale"
-        }, "http://localhost:5022");
-
-        var duplicate = await service.CreateAsync(new CreateShortLinkRequest
-        {
-            OriginalUrl = "https://example.com/same-url",
-            ShortCode = "sale"
-        }, "http://localhost:5022");
-
-        Assert.False(duplicate.Success);
-        Assert.Equal(409, duplicate.StatusCode);
-        Assert.Equal("sale-2", duplicate.SuggestedShortCode);
-
-        // Dùng mã gợi ý với cùng URL gốc -> tạo thành công 201 (cho phép trùng URL gốc)
-        var createdWithSuggested = await service.CreateAsync(new CreateShortLinkRequest
-        {
-            OriginalUrl = "https://example.com/same-url",
-            ShortCode = duplicate.SuggestedShortCode
-        }, "http://localhost:5022");
-
-        Assert.True(createdWithSuggested.Success);
-        Assert.Equal(201, createdWithSuggested.StatusCode);
-        Assert.Equal("sale-2", createdWithSuggested.Data!.ShortCode);
     }
 
     [Fact]
@@ -206,6 +228,7 @@ public class LinkServiceTests
             {
                 ShortCode = $"page-code-{i}",
                 OriginalUrl = "https://example.com/shared",
+                OwnerUserId = UserA.UserId,
                 ClickCount = i * 10,
                 IsActive = i != 5,
                 CreatedAt = DateTime.UtcNow.AddMinutes(i)
@@ -213,10 +236,10 @@ public class LinkServiceTests
         }
         await db.SaveChangesAsync();
 
-        var page1 = await service.GetPagedAsync("http://localhost:5022", page: 1, pageSize: 2);
-        var page3 = await service.GetPagedAsync("http://localhost:5022", page: 3, pageSize: 2);
-        var clampedPage = await service.GetPagedAsync("http://localhost:5022", page: 999, pageSize: 2);
-        var summary = await service.GetSummaryAsync();
+        var page1 = await service.GetPagedAsync("http://localhost:5022", UserA, page: 1, pageSize: 2);
+        var page3 = await service.GetPagedAsync("http://localhost:5022", UserA, page: 3, pageSize: 2);
+        var clampedPage = await service.GetPagedAsync("http://localhost:5022", UserA, page: 999, pageSize: 2);
+        var summary = await service.GetSummaryAsync(UserA);
 
         Assert.Equal(5, page1.TotalItems);
         Assert.Equal(3, page1.TotalPages);
@@ -237,7 +260,7 @@ public class LinkServiceTests
         var (service, db, _) = CreateSut();
         await using var _ = db;
 
-        var existing = new ShortLink { ShortCode = "live-demo", OriginalUrl = "https://example.com" };
+        var existing = new ShortLink { ShortCode = "live-demo", OriginalUrl = "https://example.com", OwnerUserId = UserA.UserId };
         db.ShortLinks.Add(existing);
         await db.SaveChangesAsync();
 

@@ -294,4 +294,30 @@ public class ShortLinkApiIntegrationTests : IClassFixture<CustomWebApplicationFa
         Assert.Equal(HttpStatusCode.Found, redirectResp.StatusCode);
         Assert.Equal("https://learn.microsoft.com/en-us/aspnet/core/", redirectResp.Headers.Location?.ToString());
     }
+
+    [Fact]
+    public async Task SwaggerEndpoints_BlockedForGuestsAndRegularUsers_AllowedOnlyForAdmin()
+    {
+        using var anon = CreateAnonymousClient();
+        var (regularUser, _) = await CreateRegisteredUserClientAsync($"swg_{Guid.NewGuid():N}"[..16]);
+        using var _u = regularUser;
+        using var admin = await CreateAdminClientAsync();
+
+        // 1. Khách vãng lai gõ trực tiếp /swagger hoặc /swagger/v1/swagger.json -> 403 Forbidden
+        Assert.Equal(HttpStatusCode.Forbidden, (await anon.GetAsync("/swagger/index.html")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await anon.GetAsync("/swagger/v1/swagger.json")).StatusCode);
+
+        // 2. User thường (kể cả đã đăng nhập có JWT Token) -> 403 Forbidden
+        Assert.Equal(HttpStatusCode.Forbidden, (await regularUser.GetAsync("/swagger/index.html")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await regularUser.GetAsync("/swagger/v1/swagger.json")).StatusCode);
+
+        // 3. Admin đã đăng nhập -> 200 OK
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/swagger/v1/swagger.json")).StatusCode);
+
+        // 4. Sau khi Admin gọi logout (cookie bị xóa) & bỏ header Bearer -> bị chặn lại 403
+        var logoutResp = await admin.PostAsync("/api/auth/logout", null);
+        Assert.Equal(HttpStatusCode.NoContent, logoutResp.StatusCode);
+        admin.DefaultRequestHeaders.Authorization = null;
+        Assert.Equal(HttpStatusCode.Forbidden, (await admin.GetAsync("/swagger/v1/swagger.json")).StatusCode);
+    }
 }

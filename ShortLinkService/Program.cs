@@ -1,3 +1,5 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 using FluentValidation;
@@ -8,7 +10,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Serilog;
+using ShortLinkService.Controllers;
 using ShortLinkService.Data;
+using ShortLinkService.Entities;
 using ShortLinkService.Services;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -34,21 +38,23 @@ var jwtSecretKey = builder.Configuration["Jwt:SecretKey"]
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "ShortLinkService";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "ShortLinkServiceUsers";
 
+var jwtValidationParameters = new TokenValidationParameters
+{
+    ValidateIssuer = true,
+    ValidateAudience = true,
+    ValidateLifetime = true,
+    ValidateIssuerSigningKey = true,
+    ValidIssuer = jwtIssuer,
+    ValidAudience = jwtAudience,
+    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecretKey)),
+    ClockSkew = TimeSpan.FromMinutes(1)
+};
+
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            ValidIssuer = jwtIssuer,
-            ValidAudience = jwtAudience,
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecretKey)),
-            ClockSkew = TimeSpan.FromMinutes(1)
-        };
+        options.TokenValidationParameters = jwtValidationParameters;
     });
 
 builder.Services.AddAuthorization();
@@ -132,8 +138,57 @@ var app = builder.Build();
 await AdminSeeder.SeedDefaultAdminAsync(app.Services);
 
 // Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
 {
+    // Chặn khách vãng lai và User thường truy cập /swagger (kể cả gõ trực tiếp URL hoặc swagger.json)
+    app.Use(async (context, next) =>
+    {
+        if (context.Request.Path.StartsWithSegments("/swagger"))
+        {
+            string? token = null;
+
+            // 1. Ưu tiên đọc Bearer Token từ Header (nếu gọi bằng tool/test)
+            var authHeader = context.Request.Headers.Authorization.ToString();
+            if (authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            {
+                token = authHeader["Bearer ".Length..].Trim();
+            }
+
+            // 2. Nếu mở trực tiếp trên trình duyệt -> đọc cookie HttpOnly đã cấp riêng cho Admin
+            if (string.IsNullOrEmpty(token))
+            {
+                context.Request.Cookies.TryGetValue(AuthController.SwaggerAuthCookieName, out token);
+            }
+
+            var isAdmin = false;
+            if (!string.IsNullOrEmpty(token))
+            {
+                try
+                {
+                    var principal = new JwtSecurityTokenHandler().ValidateToken(token, jwtValidationParameters, out _);
+                    isAdmin = principal.IsInRole(UserRoles.Admin);
+                }
+                catch
+                {
+                    isAdmin = false;
+                }
+            }
+
+            if (!isAdmin)
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json; charset=utf-8";
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    message = "Truy cập bị từ chối (403 Forbidden). Chỉ quản trị viên (Admin) đã đăng nhập mới được phép mở Swagger."
+                });
+                return;
+            }
+        }
+
+        await next();
+    });
+
     app.UseSwagger();
     app.UseSwaggerUI();
 }

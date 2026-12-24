@@ -44,6 +44,11 @@ public class AppDbContext : DbContext
 
             entity.Property(e => e.CreatedAt)
                 .HasDefaultValueSql("GETUTCDATE()");
+
+            // Index hỗ trợ phân trang, lọc trạng thái và sắp xếp nhanh trên hàng triệu bản ghi
+            entity.HasIndex(e => e.CreatedAt);
+            entity.HasIndex(e => e.ClickCount);
+            entity.HasIndex(e => e.IsActive);
         });
 
         modelBuilder.Entity<ClickLog>(entity =>

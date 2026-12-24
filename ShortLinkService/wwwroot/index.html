@@ -173,24 +173,37 @@
           </button>
 
           <!-- Khu vực Tùy chọn nâng cao -->
-          <div id="advancedOptionsPanel" class="hidden mt-4 pt-4 border-t border-slate-100 grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div id="advancedOptionsPanel" class="hidden mt-4 pt-4 border-t border-slate-100 grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
             <!-- Mã rút gọn tùy chỉnh -->
-            <div>
-              <label for="customAliasInput" class="block text-xs font-semibold text-slate-600 mb-1.5">
-                Mã rút gọn tùy chỉnh (Alias)
-              </label>
-              <div class="flex rounded-xl border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/30 focus-within:border-indigo-500 transition">
-                <span id="aliasDomainPrefix" class="inline-flex items-center px-3 bg-slate-100 text-slate-500 text-xs font-medium border-r border-slate-200 select-none">
+            <div class="min-w-0">
+              <div class="flex items-center justify-between mb-1.5">
+                <label for="customAliasInput" class="block text-xs font-semibold text-slate-600">
+                  Mã rút gọn tùy chỉnh (Alias)
+                </label>
+                <span id="aliasCharCount" class="text-[11px] font-medium text-slate-400 shrink-0">0/40</span>
+              </div>
+              <div id="customAliasWrapper" class="flex rounded-xl border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/30 focus-within:border-indigo-500 transition">
+                <span id="aliasDomainPrefix" class="inline-flex items-center px-3 bg-slate-100 text-slate-500 text-xs font-medium border-r border-slate-200 select-none shrink-0">
                   localhost:5022/
                 </span>
                 <input
                   type="text"
                   id="customAliasInput"
                   placeholder="khuyen-mai-2026"
-                  class="flex-1 px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none"
+                  autocomplete="off"
+                  class="flex-1 min-w-0 px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none"
                 />
               </div>
-              <p id="aliasErrorMsg" class="hidden mt-1 text-xs text-rose-600"></p>
+              <p id="aliasErrorMsg" class="hidden mt-1 text-xs font-medium text-rose-600"></p>
+              <p id="aliasStatusMsg" class="hidden mt-1 text-xs font-medium"></p>
+              <div id="aliasSuggestionBox" class="hidden mt-1.5 flex items-center gap-2 flex-wrap">
+                <span class="text-xs text-slate-500">Gợi ý mã chưa trùng:</span>
+                <button
+                  type="button"
+                  id="applySuggestedAliasBtn"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold transition"
+                ></button>
+              </div>
             </div>
 
             <!-- Tên gợi nhớ / Ghi chú -->
@@ -389,14 +402,14 @@
 
       <!-- Bảng danh sách -->
       <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
+        <table class="w-full min-w-[860px] table-fixed text-left border-collapse">
           <thead>
             <tr class="bg-slate-50/80 border-b border-slate-200/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
-              <th class="py-3.5 px-5">Link rút gọn</th>
-              <th class="py-3.5 px-5">URL gốc</th>
-              <th class="py-3.5 px-5 text-center">Lượt click</th>
-              <th class="py-3.5 px-5">Ngày tạo &amp; Trạng thái</th>
-              <th class="py-3.5 px-5 text-right">Thao tác</th>
+              <th class="py-3.5 px-5 w-[26%]">Link rút gọn</th>
+              <th class="py-3.5 px-5 w-[31%]">URL gốc</th>
+              <th class="py-3.5 px-4 w-[12%] text-center whitespace-nowrap">Lượt click</th>
+              <th class="py-3.5 px-4 w-[19%] whitespace-nowrap">Ngày tạo &amp; Trạng thái</th>
+              <th class="py-3.5 px-5 w-[12%] text-right whitespace-nowrap">Thao tác</th>
             </tr>
           </thead>
           <tbody id="linksTableBody" class="divide-y divide-slate-100 text-sm">
@@ -412,6 +425,35 @@
         </div>
         <h3 class="text-base font-semibold text-slate-800">Chưa có liên kết nào</h3>
         <p class="text-sm text-slate-500 mt-1">Hãy nhập một URL dài ở phía trên để tạo link rút gọn đầu tiên lưu vào SQL Server.</p>
+      </div>
+
+      <!-- Thanh phân trang tự động (mặc định 10 link/trang, hỗ trợ hàng triệu liên kết) -->
+      <div id="paginationBar" class="hidden px-5 sm:px-6 py-4 bg-slate-50/70 border-t border-slate-200/80 flex flex-col lg:flex-row items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-slate-600">
+          <span id="paginationInfo">Hiển thị 0–0 trên tổng 0 liên kết</span>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <!-- Các nút số trang tự động -->
+          <div id="paginationButtons" class="inline-flex items-center gap-1"></div>
+
+          <!-- Ô nhảy nhanh đến trang bất kỳ (tiện khi có hàng nghìn/hàng trăm nghìn trang) -->
+          <form id="jumpPageForm" class="inline-flex items-center gap-1.5 pl-2 border-l border-slate-200">
+            <input
+              type="number"
+              id="jumpPageInput"
+              min="1"
+              placeholder="Trang..."
+              class="w-20 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+            />
+            <button
+              type="submit"
+              class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 transition"
+            >
+              Đi
+            </button>
+          </form>
+        </div>
       </div>
     </section>
   </main>
@@ -589,15 +631,20 @@
             class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition"
           />
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label for="editShortCode" class="block text-xs font-semibold text-slate-700 mb-1.5">Mã rút gọn <span class="text-rose-500">*</span></label>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+          <div class="min-w-0">
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="editShortCode" class="block text-xs font-semibold text-slate-700">Mã rút gọn <span class="text-rose-500">*</span></label>
+              <span id="editAliasCharCount" class="text-[11px] font-medium text-slate-400">0/40</span>
+            </div>
             <input
               type="text"
               id="editShortCode"
               required
+              autocomplete="off"
               class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition"
             />
+            <p id="editAliasStatusMsg" class="hidden mt-1 text-xs font-medium"></p>
           </div>
           <div>
             <label for="editExpiresAt" class="block text-xs font-semibold text-slate-700 mb-1.5">Ngày hết hạn</label>
@@ -678,6 +725,19 @@
     };
 
     let links = [];
+    let summaryData = null;
+    let pagination = {
+      page: 1,
+      pageSize: 10,
+      totalItems: 0,
+      totalPages: 1,
+    };
+    let searchDebounceTimer = null;
+    let aliasCheckTimer = null;
+    let aliasCheckSeq = 0;
+    let editAliasCheckTimer = null;
+    let editAliasCheckSeq = 0;
+    const RESERVED_CODES = new Set(['api', 'swagger', 'health', 'metrics', 'admin', 'index', 'index.html', 'favicon.ico']);
     let currentAnalyticsLinkId = null;
     let currentDeleteLinkId = null;
     let lastCreatedLinkId = null;
@@ -791,21 +851,26 @@
       return labels;
     }
 
-    async function extractApiError(res, fallbackMsg) {
+    async function extractApiErrorPayload(res, fallbackMsg) {
       try {
         const data = await res.json();
-        if (data?.message) return data.message;
-        if (data?.errors) {
+        let message = fallbackMsg;
+        if (data?.message) message = data.message;
+        else if (data?.errors) {
           const firstKey = Object.keys(data.errors)[0];
           if (firstKey && Array.isArray(data.errors[firstKey]) && data.errors[firstKey][0]) {
-            return data.errors[firstKey][0];
+            message = data.errors[firstKey][0];
           }
-        }
-        if (data?.title) return data.title;
+        } else if (data?.title) message = data.title;
+        return { message, suggestedShortCode: data?.suggestedShortCode || null };
       } catch {
-        // Bỏ qua nếu response không phải JSON
+        return { message: fallbackMsg, suggestedShortCode: null };
       }
-      return fallbackMsg;
+    }
+
+    async function extractApiError(res, fallbackMsg) {
+      const payload = await extractApiErrorPayload(res, fallbackMsg);
+      return payload.message;
     }
 
     async function copyToClipboard(text) {
@@ -936,25 +1001,61 @@
         } catch {
           links = getDefaultSampleLinks();
         }
+        summaryData = null;
         renderAll();
         return;
       }
 
       try {
-        const res = await fetch(`${getApiRoot()}/links`, {
-          headers: { Accept: 'application/json' },
+        const searchQuery = document.getElementById('searchInput').value.trim();
+        const statusFilter = document.getElementById('statusFilter').value;
+        const sortBy = document.getElementById('sortSelect').value;
+
+        const params = new URLSearchParams({
+          page: String(pagination.page),
+          pageSize: String(pagination.pageSize),
+          sort: sortBy,
         });
-        if (!res.ok) {
-          throw new Error(await extractApiError(res, `Lỗi HTTP ${res.status}`));
+        if (searchQuery) params.set('search', searchQuery);
+        if (statusFilter && statusFilter !== 'all') params.set('status', statusFilter);
+
+        const [pagedRes, summaryRes] = await Promise.all([
+          fetch(`${getApiRoot()}/links/paged?${params.toString()}`, { headers: { Accept: 'application/json' } }),
+          fetch(`${getApiRoot()}/links/summary`, { headers: { Accept: 'application/json' } }),
+        ]);
+
+        if (!pagedRes.ok) {
+          throw new Error(await extractApiError(pagedRes, `Lỗi HTTP ${pagedRes.status}`));
         }
-        const data = await res.json();
-        links = Array.isArray(data) ? data : [];
+
+        const pagedData = await pagedRes.json();
+        links = Array.isArray(pagedData.items) ? pagedData.items : [];
+        pagination.page = pagedData.page || 1;
+        pagination.pageSize = pagedData.pageSize || pagination.pageSize;
+        pagination.totalItems = pagedData.totalItems ?? links.length;
+        pagination.totalPages = pagedData.totalPages || 1;
+
+        if (summaryRes.ok) {
+          summaryData = await summaryRes.json();
+        }
+
         renderAll();
         refreshOpenAnalyticsIfNeeded();
       } catch (err) {
         if (!silent) {
           showToast(`Không kết nối được tới API (${err.message}). Hãy kiểm tra server ASP.NET Core đang chạy.`, 'error');
         }
+      }
+    }
+
+    function goToPage(targetPage) {
+      const clamped = Math.max(1, Math.min(targetPage, pagination.totalPages || 1));
+      if (clamped === pagination.page && !appConfig.demoMode) return;
+      pagination.page = clamped;
+      if (appConfig.demoMode) {
+        renderTable();
+      } else {
+        loadLinks();
       }
     }
 
@@ -966,6 +1067,22 @@
     }
 
     function renderKPIs() {
+      if (!appConfig.demoMode && summaryData) {
+        document.getElementById('kpiTotalLinks').textContent = (summaryData.totalLinks || 0).toLocaleString('vi-VN');
+        document.getElementById('kpiTotalClicks').textContent = (summaryData.totalClicks || 0).toLocaleString('vi-VN');
+        document.getElementById('kpiActiveLinks').textContent = (summaryData.activeLinks || 0).toLocaleString('vi-VN');
+        document.getElementById('kpiPausedLinks').textContent = `${(summaryData.pausedLinks || 0).toLocaleString('vi-VN')} link đang tạm ngưng`;
+
+        if (summaryData.topLinkCode) {
+          document.getElementById('kpiTopLinkCode').textContent = `/${summaryData.topLinkCode}`;
+          document.getElementById('kpiTopLinkClicks').textContent = `${(summaryData.topLinkClicks || 0).toLocaleString('vi-VN')} lượt click`;
+        } else {
+          document.getElementById('kpiTopLinkCode').textContent = '—';
+          document.getElementById('kpiTopLinkClicks').textContent = '0 lượt click';
+        }
+        return;
+      }
+
       const totalLinks = links.length;
       const totalClicks = links.reduce((sum, item) => sum + (item.clicks || 0), 0);
       const activeCount = links.filter((item) => item.isActive).length;
@@ -987,46 +1104,58 @@
     }
 
     function renderTable() {
-      const searchQuery = document.getElementById('searchInput').value.trim().toLowerCase();
-      const statusFilter = document.getElementById('statusFilter').value;
-      const sortBy = document.getElementById('sortSelect').value;
+      let pageItems = links;
 
-      let filtered = links.filter((item) => {
-        const matchesSearch =
-          !searchQuery ||
-          item.shortCode.toLowerCase().includes(searchQuery) ||
-          item.originalUrl.toLowerCase().includes(searchQuery) ||
-          (item.title && item.title.toLowerCase().includes(searchQuery));
+      if (appConfig.demoMode) {
+        const searchQuery = document.getElementById('searchInput').value.trim().toLowerCase();
+        const statusFilter = document.getElementById('statusFilter').value;
+        const sortBy = document.getElementById('sortSelect').value;
 
-        const matchesStatus =
-          statusFilter === 'all' ||
-          (statusFilter === 'active' && item.isActive) ||
-          (statusFilter === 'paused' && !item.isActive);
+        let filtered = links.filter((item) => {
+          const matchesSearch =
+            !searchQuery ||
+            item.shortCode.toLowerCase().includes(searchQuery) ||
+            item.originalUrl.toLowerCase().includes(searchQuery) ||
+            (item.title && item.title.toLowerCase().includes(searchQuery));
 
-        return matchesSearch && matchesStatus;
-      });
+          const matchesStatus =
+            statusFilter === 'all' ||
+            (statusFilter === 'active' && item.isActive) ||
+            (statusFilter === 'paused' && !item.isActive);
 
-      if (sortBy === 'most_clicks') {
-        filtered.sort((a, b) => (b.clicks || 0) - (a.clicks || 0));
-      } else {
-        filtered.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+          return matchesSearch && matchesStatus;
+        });
+
+        if (sortBy === 'most_clicks') {
+          filtered.sort((a, b) => (b.clicks || 0) - (a.clicks || 0));
+        } else {
+          filtered.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        }
+
+        pagination.totalItems = filtered.length;
+        pagination.totalPages = Math.max(1, Math.ceil(filtered.length / pagination.pageSize));
+        pagination.page = Math.max(1, Math.min(pagination.page, pagination.totalPages));
+
+        const startIdx = (pagination.page - 1) * pagination.pageSize;
+        pageItems = filtered.slice(startIdx, startIdx + pagination.pageSize);
       }
 
-      document.getElementById('tableCountBadge').textContent = `${filtered.length} liên kết`;
+      document.getElementById('tableCountBadge').textContent = `${pagination.totalItems.toLocaleString('vi-VN')} liên kết`;
 
       const tbody = document.getElementById('linksTableBody');
       const emptyState = document.getElementById('emptyState');
 
-      if (filtered.length === 0) {
+      if (pageItems.length === 0) {
         tbody.innerHTML = '';
         emptyState.classList.remove('hidden');
+        renderPagination();
         return;
       }
 
       emptyState.classList.add('hidden');
       const host = getDisplayHost();
 
-      tbody.innerHTML = filtered
+      tbody.innerHTML = pageItems
         .map((item) => {
           const fullShortUrl = getShortUrl(item);
           const isExpired = item.expiresAt && new Date(item.expiresAt) < new Date();
@@ -1034,20 +1163,20 @@
           return `
             <tr class="hover:bg-slate-50/80 transition group">
               <!-- Link rút gọn -->
-              <td class="py-4 px-5 align-middle">
-                <div class="flex items-center gap-2">
+              <td class="py-3.5 px-5 align-middle">
+                <div class="flex items-center gap-1.5 min-w-0">
                   <button
                     type="button"
                     onclick="visitShortLink('${safeId}')"
-                    class="font-semibold text-indigo-600 hover:text-indigo-800 hover:underline text-left"
-                    title="Nhấn để truy cập và chuyển hướng sang URL gốc"
+                    class="font-semibold text-indigo-600 hover:text-indigo-800 hover:underline text-left select-text truncate block min-w-0"
+                    title="${escapeHtml(fullShortUrl)}"
                   >
                     ${escapeHtml(host)}/${escapeHtml(item.shortCode)}
                   </button>
                   <button
                     type="button"
                     onclick="copyToClipboard('${escapeHtml(fullShortUrl)}')"
-                    class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition"
+                    class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition shrink-0"
                     title="Sao chép nhanh"
                   >
                     <i data-lucide="copy" class="w-3.5 h-3.5"></i>
@@ -1055,14 +1184,14 @@
                 </div>
                 ${
                   item.title
-                    ? `<p class="text-xs text-slate-500 mt-0.5 truncate max-w-[240px]">${escapeHtml(item.title)}</p>`
+                    ? `<p class="text-xs text-slate-500 mt-0.5 truncate" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</p>`
                     : ''
                 }
               </td>
 
               <!-- URL gốc -->
-              <td class="py-4 px-5 align-middle">
-                <div class="max-w-xs">
+              <td class="py-3.5 px-5 align-middle">
+                <div class="min-w-0 space-y-1">
                   <a
                     href="${escapeHtml(item.originalUrl)}"
                     target="_blank"
@@ -1074,29 +1203,33 @@
                   </a>
                   ${
                     item.expiresAt
-                      ? `<span class="inline-flex items-center gap-1 text-[11px] mt-1 ${
-                          isExpired ? 'text-rose-600 font-medium' : 'text-slate-400'
-                        }">
-                          <i data-lucide="calendar-clock" class="w-3 h-3"></i>
-                          ${isExpired ? 'Đã hết hạn:' : 'Hết hạn:'} ${formatDateVN(item.expiresAt)}
-                        </span>`
+                      ? `<div class="flex items-center">
+                          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] whitespace-nowrap ${
+                            isExpired
+                              ? 'bg-rose-50 text-rose-600 border border-rose-200/80 font-medium'
+                              : 'bg-slate-100 text-slate-500'
+                          }">
+                            <i data-lucide="calendar-clock" class="w-3 h-3 shrink-0"></i>
+                            ${isExpired ? 'Đã hết hạn:' : 'Hết hạn:'} ${formatDateVN(item.expiresAt)}
+                          </span>
+                        </div>`
                       : ''
                   }
                 </div>
               </td>
 
               <!-- Lượt click -->
-              <td class="py-4 px-5 align-middle text-center">
+              <td class="py-3.5 px-4 align-middle text-center whitespace-nowrap">
                 <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
-                  <i data-lucide="mouse-pointer-click" class="w-3.5 h-3.5"></i>
+                  <i data-lucide="mouse-pointer-click" class="w-3.5 h-3.5 shrink-0"></i>
                   ${(item.clicks || 0).toLocaleString('vi-VN')}
                 </span>
               </td>
 
               <!-- Ngày tạo & Trạng thái -->
-              <td class="py-4 px-5 align-middle">
-                <div class="flex items-center gap-3">
-                  <label class="relative inline-flex items-center cursor-pointer" title="Bật/tắt trạng thái hoạt động">
+              <td class="py-3.5 px-4 align-middle whitespace-nowrap">
+                <div class="flex items-center gap-2.5">
+                  <label class="relative inline-flex items-center cursor-pointer shrink-0" title="Bật/tắt trạng thái hoạt động">
                     <input
                       type="checkbox"
                       class="sr-only peer"
@@ -1105,7 +1238,7 @@
                     />
                     <div class="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
                   </label>
-                  <div>
+                  <div class="min-w-0">
                     <p class="text-xs font-semibold ${item.isActive ? 'text-emerald-700' : 'text-slate-500'}">
                       ${item.isActive ? 'Đang hoạt động' : 'Tạm ngưng'}
                     </p>
@@ -1115,7 +1248,7 @@
               </td>
 
               <!-- Thao tác -->
-              <td class="py-4 px-5 align-middle text-right">
+              <td class="py-3.5 px-5 align-middle text-right whitespace-nowrap">
                 <div class="inline-flex items-center justify-end gap-1">
                   <button
                     type="button"
@@ -1149,6 +1282,86 @@
         .join('');
 
       lucide.createIcons({ nodes: [tbody] });
+      renderPagination();
+    }
+
+    function buildPageList(currentPage, totalPages) {
+      if (totalPages <= 7) {
+        return Array.from({ length: totalPages }, (_, i) => i + 1);
+      }
+
+      const pages = [1];
+      const start = Math.max(2, currentPage - 1);
+      const end = Math.min(totalPages - 1, currentPage + 1);
+
+      if (start > 2) pages.push('...');
+      for (let p = start; p <= end; p++) pages.push(p);
+      if (end < totalPages - 1) pages.push('...');
+      pages.push(totalPages);
+      return pages;
+    }
+
+    function renderPagination() {
+      const bar = document.getElementById('paginationBar');
+      if (pagination.totalItems === 0) {
+        bar.classList.add('hidden');
+        return;
+      }
+
+      bar.classList.remove('hidden');
+
+      const startItem = (pagination.page - 1) * pagination.pageSize + 1;
+      const endItem = Math.min(pagination.page * pagination.pageSize, pagination.totalItems);
+      document.getElementById('paginationInfo').textContent =
+        `Hiển thị ${startItem.toLocaleString('vi-VN')}–${endItem.toLocaleString('vi-VN')} trên tổng ${pagination.totalItems.toLocaleString('vi-VN')} liên kết (Trang ${pagination.page.toLocaleString('vi-VN')} / ${pagination.totalPages.toLocaleString('vi-VN')})`;
+
+      const jumpInput = document.getElementById('jumpPageInput');
+      jumpInput.max = String(pagination.totalPages);
+
+      const container = document.getElementById('paginationButtons');
+      const pages = buildPageList(pagination.page, pagination.totalPages);
+
+      const navBtn = (label, target, disabled, title) => `
+        <button
+          type="button"
+          onclick="goToPage(${target})"
+          ${disabled ? 'disabled' : ''}
+          title="${title}"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
+            disabled
+              ? 'bg-slate-100 text-slate-300 border-slate-200 cursor-not-allowed'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200'
+          }"
+        >${label}</button>
+      `;
+
+      let html = '';
+      html += navBtn('&laquo;', 1, pagination.page <= 1, 'Trang đầu');
+      html += navBtn('&lsaquo;', pagination.page - 1, pagination.page <= 1, 'Trang trước');
+
+      for (const p of pages) {
+        if (p === '...') {
+          html += `<span class="px-2 py-1 text-xs text-slate-400 select-none">&hellip;</span>`;
+        } else {
+          const isCurrent = p === pagination.page;
+          html += `
+            <button
+              type="button"
+              onclick="goToPage(${p})"
+              class="min-w-[32px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                isCurrent
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200'
+              }"
+            >${p.toLocaleString('vi-VN')}</button>
+          `;
+        }
+      }
+
+      html += navBtn('&rsaquo;', pagination.page + 1, pagination.page >= pagination.totalPages, 'Trang sau');
+      html += navBtn('&raquo;', pagination.totalPages, pagination.page >= pagination.totalPages, 'Trang cuối');
+
+      container.innerHTML = html;
     }
 
     // ==================== CÁC HÀNH ĐỘNG CRUD & CHUYỂN HƯỚNG THẬT ====================
@@ -1172,6 +1385,7 @@
 
       urlErrorMsg.classList.add('hidden');
       aliasErrorMsg.classList.add('hidden');
+      document.getElementById('aliasSuggestionBox').classList.add('hidden');
       originalUrlInput.classList.remove('border-rose-400');
 
       if (!isValidHttpUrl(originalUrl)) {
@@ -1238,18 +1452,25 @@
         });
 
         if (!res.ok) {
-          const msg = await extractApiError(res, 'Không thể tạo link rút gọn.');
+          const errPayload = await extractApiErrorPayload(res, 'Không thể tạo link rút gọn.');
           if (res.status === 409) {
-            aliasErrorMsg.textContent = msg;
+            aliasErrorMsg.textContent = errPayload.message;
             aliasErrorMsg.classList.remove('hidden');
+            if (errPayload.suggestedShortCode) {
+              const suggestionBox = document.getElementById('aliasSuggestionBox');
+              const applyBtn = document.getElementById('applySuggestedAliasBtn');
+              applyBtn.textContent = `Dùng: ${errPayload.suggestedShortCode}`;
+              applyBtn.dataset.code = errPayload.suggestedShortCode;
+              suggestionBox.classList.remove('hidden');
+            }
           }
-          showToast(msg, 'error');
+          showToast(errPayload.message, 'error');
           return;
         }
 
         const created = await res.json();
-        links.unshift(created);
-        renderAll();
+        pagination.page = 1;
+        await loadLinks(true);
         showCreatedResult(created);
         resetCreateForm();
         showToast('Đã tạo và lưu link rút gọn vào SQL Server!', 'success');
@@ -1275,10 +1496,218 @@
       document.getElementById('customAliasInput').value = '';
       document.getElementById('titleInput').value = '';
       document.getElementById('expiresAtInput').value = '';
+      resetAliasLiveState();
+    }
+
+    // Kiểm tra định dạng mã rút gọn tức thì (0ms)
+    function validateAliasLocally(rawCode) {
+      const code = rawCode.trim();
+      if (code.length < 3) {
+        return { valid: false, message: `Chưa đủ 3 ký tự (hiện tại ${code.length}/3–40 ký tự).` };
+      }
+      if (code.length > 40) {
+        return { valid: false, message: `Vượt quá giới hạn 40 ký tự (hiện tại ${code.length}/40 ký tự).` };
+      }
+      if (!/^[a-zA-Z0-9_-]+$/.test(code)) {
+        return { valid: false, message: "Chỉ được dùng chữ không dấu (a-z, A-Z), số (0-9), '-' hoặc '_'." };
+      }
+      if (RESERVED_CODES.has(code.toLowerCase())) {
+        return { valid: false, message: `Mã '${code}' trùng đường dẫn hệ thống. Vui lòng chọn mã khác.` };
+      }
+      return { valid: true, message: '' };
+    }
+
+    function setAliasBorderState(wrapper, state) {
+      wrapper.classList.remove('border-slate-300', 'border-rose-400', 'border-emerald-500');
+      if (state === 'error') wrapper.classList.add('border-rose-400');
+      else if (state === 'ok') wrapper.classList.add('border-emerald-500');
+      else wrapper.classList.add('border-slate-300');
+    }
+
+    function resetAliasLiveState() {
+      clearTimeout(aliasCheckTimer);
+      aliasCheckSeq++;
+      const countEl = document.getElementById('aliasCharCount');
+      const statusEl = document.getElementById('aliasStatusMsg');
+      const errorEl = document.getElementById('aliasErrorMsg');
+      const suggestionBox = document.getElementById('aliasSuggestionBox');
+      const wrapper = document.getElementById('customAliasWrapper');
+
+      countEl.textContent = '0/40';
+      countEl.className = 'text-[11px] font-medium text-slate-400';
+      statusEl.classList.add('hidden');
+      errorEl.classList.add('hidden');
+      suggestionBox.classList.add('hidden');
+      setAliasBorderState(wrapper, 'default');
+    }
+
+    function handleCreateAliasLiveInput() {
+      const input = document.getElementById('customAliasInput');
+      const countEl = document.getElementById('aliasCharCount');
+      const statusEl = document.getElementById('aliasStatusMsg');
+      const errorEl = document.getElementById('aliasErrorMsg');
+      const suggestionBox = document.getElementById('aliasSuggestionBox');
+      const applyBtn = document.getElementById('applySuggestedAliasBtn');
+      const wrapper = document.getElementById('customAliasWrapper');
+
+      const raw = input.value;
+      const code = raw.trim();
+      const len = code.length;
+
+      errorEl.classList.add('hidden');
+      suggestionBox.classList.add('hidden');
+      clearTimeout(aliasCheckTimer);
+
+      countEl.textContent = `${len}/40`;
+      if (len === 0) {
+        resetAliasLiveState();
+        return;
+      }
+
+      if (len < 3 || len > 40) {
+        countEl.className = 'text-[11px] font-semibold text-rose-600';
+      } else {
+        countEl.className = 'text-[11px] font-semibold text-emerald-600';
+      }
+
+      const localCheck = validateAliasLocally(raw);
+      if (!localCheck.valid) {
+        statusEl.textContent = `✗ ${localCheck.message}`;
+        statusEl.className = 'mt-1 text-xs font-medium text-rose-600';
+        setAliasBorderState(wrapper, 'error');
+        return;
+      }
+
+      // Chế độ Demo: kiểm tra ngay trên mảng cục bộ
+      if (appConfig.demoMode) {
+        const exists = links.some((l) => l.shortCode.toLowerCase() === code.toLowerCase());
+        if (exists) {
+          statusEl.textContent = `✗ Mã '${code}' đã tồn tại.`;
+          statusEl.className = 'mt-1 text-xs font-medium text-rose-600';
+          setAliasBorderState(wrapper, 'error');
+        } else {
+          statusEl.textContent = `✓ Mã '${code}' chưa tồn tại — có thể sử dụng!`;
+          statusEl.className = 'mt-1 text-xs font-medium text-emerald-600';
+          setAliasBorderState(wrapper, 'ok');
+        }
+        return;
+      }
+
+      // Chế độ API thật: debounce 300ms gọi GET /api/links/check-code
+      const seq = ++aliasCheckSeq;
+      statusEl.textContent = 'Đang kiểm tra mã rút gọn...';
+      statusEl.className = 'mt-1 text-xs font-medium text-slate-500';
+      setAliasBorderState(wrapper, 'default');
+
+      aliasCheckTimer = setTimeout(async () => {
+        try {
+          const res = await fetch(`${getApiRoot()}/links/check-code?code=${encodeURIComponent(code)}`, {
+            headers: { Accept: 'application/json' },
+          });
+          if (seq !== aliasCheckSeq) return;
+          if (!res.ok) return;
+
+          const data = await res.json();
+          if (seq !== aliasCheckSeq) return;
+
+          if (data.isValid && data.isAvailable) {
+            statusEl.textContent = `✓ ${data.message}`;
+            statusEl.className = 'mt-1 text-xs font-medium text-emerald-600';
+            setAliasBorderState(wrapper, 'ok');
+            suggestionBox.classList.add('hidden');
+          } else {
+            statusEl.textContent = `✗ ${data.message}`;
+            statusEl.className = 'mt-1 text-xs font-medium text-rose-600';
+            setAliasBorderState(wrapper, 'error');
+            if (data.suggestedShortCode) {
+              applyBtn.textContent = `Dùng: ${data.suggestedShortCode}`;
+              applyBtn.dataset.code = data.suggestedShortCode;
+              suggestionBox.classList.remove('hidden');
+            }
+          }
+        } catch {
+          if (seq === aliasCheckSeq) {
+            statusEl.classList.add('hidden');
+          }
+        }
+      }, 300);
+    }
+
+    function handleEditAliasLiveInput() {
+      const id = document.getElementById('editLinkId').value;
+      const input = document.getElementById('editShortCode');
+      const countEl = document.getElementById('editAliasCharCount');
+      const statusEl = document.getElementById('editAliasStatusMsg');
+
+      const raw = input.value;
+      const code = raw.trim();
+      const len = code.length;
+
+      clearTimeout(editAliasCheckTimer);
+      countEl.textContent = `${len}/40`;
+
+      if (len === 0) {
+        countEl.className = 'text-[11px] font-semibold text-rose-600';
+        statusEl.textContent = '✗ Mã rút gọn không được để trống.';
+        statusEl.className = 'mt-1 text-xs font-medium text-rose-600';
+        return;
+      }
+
+      countEl.className = (len < 3 || len > 40)
+        ? 'text-[11px] font-semibold text-rose-600'
+        : 'text-[11px] font-semibold text-emerald-600';
+
+      const localCheck = validateAliasLocally(raw);
+      if (!localCheck.valid) {
+        statusEl.textContent = `✗ ${localCheck.message}`;
+        statusEl.className = 'mt-1 text-xs font-medium text-rose-600';
+        return;
+      }
+
+      if (appConfig.demoMode) {
+        const exists = links.some((l) => String(l.id) !== String(id) && l.shortCode.toLowerCase() === code.toLowerCase());
+        statusEl.textContent = exists
+          ? `✗ Mã '${code}' đã được dùng bởi link khác.`
+          : `✓ Mã '${code}' có thể sử dụng!`;
+        statusEl.className = exists
+          ? 'mt-1 text-xs font-medium text-rose-600'
+          : 'mt-1 text-xs font-medium text-emerald-600';
+        return;
+      }
+
+      const seq = ++editAliasCheckSeq;
+      statusEl.textContent = 'Đang kiểm tra mã rút gọn...';
+      statusEl.className = 'mt-1 text-xs font-medium text-slate-500';
+
+      editAliasCheckTimer = setTimeout(async () => {
+        try {
+          const res = await fetch(`${getApiRoot()}/links/check-code?code=${encodeURIComponent(code)}&excludeId=${encodeURIComponent(id)}`, {
+            headers: { Accept: 'application/json' },
+          });
+          if (seq !== editAliasCheckSeq || !res.ok) return;
+          const data = await res.json();
+          if (seq !== editAliasCheckSeq) return;
+
+          if (data.isValid && data.isAvailable) {
+            statusEl.textContent = `✓ ${data.message}`;
+            statusEl.className = 'mt-1 text-xs font-medium text-emerald-600';
+          } else {
+            const extra = data.suggestedShortCode ? ` (Gợi ý: ${data.suggestedShortCode})` : '';
+            statusEl.textContent = `✗ ${data.message}${extra}`;
+            statusEl.className = 'mt-1 text-xs font-medium text-rose-600';
+          }
+        } catch {
+          if (seq === editAliasCheckSeq) statusEl.classList.add('hidden');
+        }
+      }, 300);
     }
 
     // 2. Truy cập link rút gọn (Chuyển hướng HTTP 302 thật khi dùng Backend API)
     function visitShortLink(id) {
+      // Nếu người dùng đang bôi đen dòng link để bấm Ctrl+C thì không mở tab / không cộng click
+      const selectedText = window.getSelection ? window.getSelection().toString().trim() : '';
+      if (selectedText.length > 0) return;
+
       const link = findLinkById(id);
       if (!link) return;
 
@@ -1339,10 +1768,7 @@
         }
 
         const updated = await res.json();
-        const idx = links.findIndex((l) => String(l.id) === String(link.id));
-        if (idx !== -1) links[idx] = updated;
-        renderAll();
-        refreshOpenAnalyticsIfNeeded();
+        await loadLinks(true);
         showToast(updated.isActive ? `Đã kích hoạt lại /${updated.shortCode}` : `Đã tạm ngưng /${updated.shortCode}`, 'info');
       } catch (err) {
         showToast(`Lỗi kết nối API: ${err.message}`, 'error');
@@ -1543,6 +1969,9 @@
       document.getElementById('editShortCode').value = link.shortCode;
       document.getElementById('editTitle').value = link.title || '';
       document.getElementById('editExpiresAt').value = toDateInputValue(link.expiresAt);
+      document.getElementById('editAliasCharCount').textContent = `${link.shortCode.length}/40`;
+      document.getElementById('editAliasCharCount').className = 'text-[11px] font-semibold text-emerald-600';
+      document.getElementById('editAliasStatusMsg').classList.add('hidden');
 
       openModal('editModal');
     }
@@ -1646,8 +2075,7 @@
           return;
         }
 
-        links = links.filter((l) => String(l.id) !== String(targetId));
-        renderAll();
+        await loadLinks(true);
         closeModal('deleteModal');
         showToast('Đã xóa liên kết khỏi SQL Server!', 'success');
         currentDeleteLinkId = null;
@@ -1688,9 +2116,51 @@
       showToast('Đã làm mới danh sách từ server!', 'info');
     });
 
-    document.getElementById('searchInput').addEventListener('input', renderTable);
-    document.getElementById('statusFilter').addEventListener('change', renderTable);
-    document.getElementById('sortSelect').addEventListener('change', renderTable);
+    document.getElementById('customAliasInput').addEventListener('input', handleCreateAliasLiveInput);
+    document.getElementById('editShortCode').addEventListener('input', handleEditAliasLiveInput);
+
+    document.getElementById('applySuggestedAliasBtn').addEventListener('click', (e) => {
+      const code = e.currentTarget.dataset.code;
+      if (!code) return;
+      document.getElementById('customAliasInput').value = code;
+      document.getElementById('aliasErrorMsg').classList.add('hidden');
+      document.getElementById('aliasSuggestionBox').classList.add('hidden');
+      document.getElementById('customAliasInput').focus();
+      handleCreateAliasLiveInput();
+      showToast(`Đã điền mã gợi ý "${code}". Bấm "Rút gọn ngay" để tạo!`, 'info');
+    });
+
+    document.getElementById('jumpPageForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('jumpPageInput');
+      const target = parseInt(input.value, 10);
+      if (!isNaN(target) && target >= 1) {
+        goToPage(target);
+        input.value = '';
+      }
+    });
+
+    document.getElementById('searchInput').addEventListener('input', () => {
+      pagination.page = 1;
+      if (appConfig.demoMode) {
+        renderTable();
+        return;
+      }
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => loadLinks(true), 300);
+    });
+
+    document.getElementById('statusFilter').addEventListener('change', () => {
+      pagination.page = 1;
+      if (appConfig.demoMode) renderTable();
+      else loadLinks();
+    });
+
+    document.getElementById('sortSelect').addEventListener('change', () => {
+      pagination.page = 1;
+      if (appConfig.demoMode) renderTable();
+      else loadLinks();
+    });
 
     // Tự đồng bộ lại số click khi người dùng quay lại tab sau khi bấm link rút gọn
     window.addEventListener('focus', () => {

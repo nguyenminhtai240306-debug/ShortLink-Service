@@ -111,4 +111,52 @@ public class ShortLinkApiIntegrationTests : IClassFixture<CustomWebApplicationFa
 
         Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
     }
+
+    [Fact]
+    public async Task GetPaged_AndSummaryEndpoints_WorkEndToEnd()
+    {
+        for (int i = 1; i <= 3; i++)
+        {
+            var resp = await _client.PostAsJsonAsync("/api/links", new CreateShortLinkRequest
+            {
+                OriginalUrl = "https://example.com/same-url-allowed",
+                ShortCode = $"paged-int-{i}"
+            });
+            Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
+        }
+
+        var page1 = await _client.GetFromJsonAsync<PagedShortLinksResponse>("/api/links/paged?page=1&pageSize=2&search=paged-int-");
+        Assert.NotNull(page1);
+        Assert.Equal(3, page1!.TotalItems);
+        Assert.Equal(2, page1.TotalPages);
+        Assert.Equal(2, page1.Items.Count);
+        Assert.True(page1.HasNextPage);
+
+        var summary = await _client.GetFromJsonAsync<ShortLinkSummaryResponse>("/api/links/summary");
+        Assert.NotNull(summary);
+        Assert.True(summary!.TotalLinks >= 3);
+    }
+
+    [Fact]
+    public async Task CheckCodeEndpoint_ReturnsLiveStatusForShortLongTakenAndAvailable()
+    {
+        await _client.PostAsJsonAsync("/api/links", new CreateShortLinkRequest
+        {
+            OriginalUrl = "https://example.com",
+            ShortCode = "check-live-1"
+        });
+
+        var shortRes = await _client.GetFromJsonAsync<ShortCodeAvailabilityResponse>("/api/links/check-code?code=ab");
+        var longRes = await _client.GetFromJsonAsync<ShortCodeAvailabilityResponse>($"/api/links/check-code?code={new string('x', 41)}");
+        var takenRes = await _client.GetFromJsonAsync<ShortCodeAvailabilityResponse>("/api/links/check-code?code=check-live-1");
+        var okRes = await _client.GetFromJsonAsync<ShortCodeAvailabilityResponse>("/api/links/check-code?code=brand-new-code");
+
+        Assert.False(shortRes!.IsValid);
+        Assert.False(longRes!.IsValid);
+        Assert.True(takenRes!.IsValid);
+        Assert.False(takenRes.IsAvailable);
+        Assert.Equal("check-live-1-2", takenRes.SuggestedShortCode);
+        Assert.True(okRes!.IsValid);
+        Assert.True(okRes.IsAvailable);
+    }
 }

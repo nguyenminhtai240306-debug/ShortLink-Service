@@ -344,4 +344,42 @@ public class ShortLinkApiIntegrationTests : IClassFixture<CustomWebApplicationFa
         Assert.Equal(HttpStatusCode.Unauthorized, (await replayClient.GetAsync("/api/auth/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await replayClient.GetAsync("/swagger/v1/swagger.json")).StatusCode);
     }
+
+    [Fact]
+    public async Task AdminPagedUsersEndpoint_AutoPaginates10PerPageAndSupportsSearch()
+    {
+        var prefix = $"puser_{Guid.NewGuid():N}"[..12];
+        var createdClients = new List<HttpClient>();
+        try
+        {
+            for (int i = 1; i <= 12; i++)
+            {
+                var (uClient, _) = await CreateRegisteredUserClientAsync($"{prefix}_{i:D2}");
+                createdClients.Add(uClient);
+            }
+
+            // User thường không được gọi /api/auth/users/paged -> 403 Forbidden
+            Assert.Equal(HttpStatusCode.Forbidden, (await createdClients[0].GetAsync("/api/auth/users/paged")).StatusCode);
+
+            // Admin gọi phân trang với search = prefix -> tổng 12 user -> tự động chia thành 2 trang (Trang 1: 10 user, Trang 2: 2 user)
+            using var admin = await CreateAdminClientAsync();
+            var page1 = await admin.GetFromJsonAsync<PagedAdminUsersResponse>($"/api/auth/users/paged?page=1&pageSize=10&search={prefix}");
+            var page2 = await admin.GetFromJsonAsync<PagedAdminUsersResponse>($"/api/auth/users/paged?page=2&pageSize=10&search={prefix}");
+
+            Assert.NotNull(page1);
+            Assert.NotNull(page2);
+            Assert.Equal(12, page1!.TotalItems);
+            Assert.Equal(2, page1.TotalPages);
+            Assert.Equal(10, page1.Items.Count);
+            Assert.True(page1.HasNextPage);
+
+            Assert.Equal(2, page2!.Items.Count);
+            Assert.True(page2.HasPreviousPage);
+            Assert.False(page2.HasNextPage);
+        }
+        finally
+        {
+            foreach (var c in createdClients) c.Dispose();
+        }
+    }
 }

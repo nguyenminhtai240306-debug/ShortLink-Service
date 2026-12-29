@@ -1,6 +1,7 @@
 using System.Data;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using ShortLinkService.Data;
 using ShortLinkService.DTOs;
 using ShortLinkService.Entities;
@@ -14,16 +15,26 @@ public class LinkService : IShortLinkService
     private const int DefaultCodeLength = 6;
     private const int MaxPageSize = 100;
     private const int MaxCreateRetries = 5;
+    private const string SummaryAllCacheKey = "ShortLinkSummary:All";
+    private static readonly TimeSpan SummaryCacheTtl = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan AdminSearchCacheTtl = TimeSpan.FromSeconds(20);
+    private static long _adminSearchCacheVersion = 1;
 
     private readonly AppDbContext _dbContext;
     private readonly IShortLinkCache _cache;
     private readonly ILogger<LinkService> _logger;
+    private readonly IMemoryCache? _memoryCache;
 
-    public LinkService(AppDbContext dbContext, IShortLinkCache cache, ILogger<LinkService> logger)
+    public LinkService(
+        AppDbContext dbContext,
+        IShortLinkCache cache,
+        ILogger<LinkService> logger,
+        IMemoryCache? memoryCache = null)
     {
         _dbContext = dbContext;
         _cache = cache;
         _logger = logger;
+        _memoryCache = memoryCache;
     }
 
     public async Task<List<ShortLinkResponse>> GetAllAsync(
@@ -68,8 +79,22 @@ public class LinkService : IShortLinkService
             return await GetUnsearchedPagedAsync(baseUrl, currentUser, requestedPage, normalizedPageSize, status, sort, onlyMine);
         }
 
+        // Cache kết quả tìm kiếm ngắn hạn (20s) tách riêng theo phạm vi (toàn hệ thống cho Admin hoặc theo từng UserId)
+        var isAdminGlobalSearch = currentUser.IsAdmin && !onlyMine;
+        string? searchCacheKey = null;
+        if (_memoryCache is not null)
+        {
+            var version = Volatile.Read(ref _adminSearchCacheVersion);
+            var scopeKey = isAdminGlobalSearch ? "all" : $"user:{currentUser.UserId}";
+            searchCacheKey = $"LinkSearch:v{version}:{scopeKey}:{term.ToLowerInvariant()}:{(status ?? "all").ToLowerInvariant()}:{(sort ?? "newest").ToLowerInvariant()}:{requestedPage}:{normalizedPageSize}:{baseUrl}";
+            if (_memoryCache.TryGetValue(searchCacheKey, out PagedShortLinksResponse? cachedSearch) && cachedSearch is not null)
+            {
+                return cachedSearch;
+            }
+        }
+
         // Tìm trước các OwnerUserId khớp tên người dùng trên bảng Users nhỏ (tránh LEFT JOIN Users lên hàng triệu dòng ShortLinks)
-        var matchedOwnerIds = currentUser.IsAdmin && !onlyMine
+        var matchedOwnerIds = isAdminGlobalSearch
             ? await _dbContext.Users
                 .AsNoTracking()
                 .Where(u => u.Username.Contains(term))
@@ -77,28 +102,72 @@ public class LinkService : IShortLinkService
                 .ToListAsync()
             : new List<int>();
 
-        // Tầng 1 (Siêu nhanh < 5ms): Nếu từ khóa có dạng mã rút gọn & không trùng username -> B-Tree Index Seek trên ShortCode (LIKE 'term%')
-        if (matchedOwnerIds.Count == 0 && IsShortCodeSearchCandidate(term))
+        PagedShortLinksResponse response;
+
+        // Tầng 1 (B-Tree Index Seek ~5-20 ms) áp dụng cho CẢ Admin và User thường (tự động giữ nguyên phạm vi OwnerUserId):
+        // 3 nhánh: ShortCode prefix -> OriginalHost prefix (tên miền) -> Title prefix (tên gợi nhớ)
+        if (matchedOwnerIds.Count == 0)
         {
-            var prefixQuery = ApplyStatusAndSort(
-                ApplyScopeFilter(_dbContext.ShortLinks.AsNoTracking(), currentUser, onlyMine)
-                    .Where(x => x.ShortCode.StartsWith(term)),
+            var scopedBase = ApplyScopeFilter(_dbContext.ShortLinks.AsNoTracking(), currentUser, onlyMine);
+
+            // Nhánh 1a: ShortCode prefix (IX_ShortLinks_ShortCode)
+            if (IsShortCodeSearchCandidate(term))
+            {
+                var prefixQuery = ApplyStatusAndSort(
+                    scopedBase.Where(x => x.ShortCode.StartsWith(term)),
+                    status,
+                    sort);
+
+                var prefixTotal = await prefixQuery.CountAsync();
+                if (prefixTotal > 0)
+                {
+                    response = await MaterializePagedByDeferredJoinAsync(prefixQuery, prefixTotal, requestedPage, normalizedPageSize, baseUrl);
+                    CacheAdminSearchResult(searchCacheKey, response);
+                    return response;
+                }
+            }
+
+            // Nhánh 1b: Tìm theo tên miền gốc chuẩn hóa (IX_ShortLinks_OriginalHost_Covering)
+            var hostCandidate = TryExtractHostSearchPrefix(term);
+            if (hostCandidate is not null)
+            {
+                var hostQuery = ApplyStatusAndSort(
+                    scopedBase.Where(x => x.OriginalHost != null && x.OriginalHost.StartsWith(hostCandidate)),
+                    status,
+                    sort);
+
+                var hostTotal = await hostQuery.CountAsync();
+                if (hostTotal > 0)
+                {
+                    response = await MaterializePagedByDeferredJoinAsync(hostQuery, hostTotal, requestedPage, normalizedPageSize, baseUrl);
+                    CacheAdminSearchResult(searchCacheKey, response);
+                    return response;
+                }
+            }
+
+            // Nhánh 1c: Tìm theo đầu Tên gợi nhớ / Ghi chú (IX_ShortLinks_Title_Covering)
+            var titleQuery = ApplyStatusAndSort(
+                scopedBase.Where(x => x.Title != null && x.Title.StartsWith(term)),
                 status,
                 sort);
 
-            var prefixTotal = await prefixQuery.CountAsync();
-            if (prefixTotal > 0)
+            var titleTotal = await titleQuery.CountAsync();
+            if (titleTotal > 0)
             {
-                return await MaterializePagedByDeferredJoinAsync(prefixQuery, prefixTotal, requestedPage, normalizedPageSize, baseUrl);
+                response = await MaterializePagedByDeferredJoinAsync(titleQuery, titleTotal, requestedPage, normalizedPageSize, baseUrl);
+                CacheAdminSearchResult(searchCacheKey, response);
+                return response;
             }
         }
 
-        // Tầng 2 (Tìm chuỗi con trong URL gốc / Title / ShortCode / Owner):
+        // Tầng 2 (Tìm chuỗi con nằm giữa URL gốc / Title / ShortCode / Owner):
         // Trên SQL Server dùng truy vấn 1 lượt duy nhất (COUNT(*) OVER() + CHARINDEX + Deferred Join) thay vì quét bảng 2 lần
         if (_dbContext.Database.IsSqlServer())
         {
-            return await SearchPagedSinglePassSqlServerAsync(
+            response = await SearchPagedSinglePassSqlServerAsync(
                 baseUrl, currentUser, requestedPage, normalizedPageSize, term, matchedOwnerIds, status, sort, onlyMine);
+            CacheAdminSearchResult(searchCacheKey, response);
+            return response;
         }
 
         // Fallback cho InMemory / SQLite (Unit & Integration Tests)
@@ -107,17 +176,29 @@ public class LinkService : IShortLinkService
                 .Where(x =>
                     x.ShortCode.Contains(term) ||
                     x.OriginalUrl.Contains(term) ||
+                    (x.OriginalHost != null && x.OriginalHost.Contains(term)) ||
                     (x.Title != null && x.Title.Contains(term)) ||
                     (matchedOwnerIds.Count > 0 && x.OwnerUserId.HasValue && matchedOwnerIds.Contains(x.OwnerUserId.Value))),
             status,
             sort);
 
         var totalItems = await fullQuery.CountAsync();
-        return await MaterializePagedByDeferredJoinAsync(fullQuery, totalItems, requestedPage, normalizedPageSize, baseUrl);
+        response = await MaterializePagedByDeferredJoinAsync(fullQuery, totalItems, requestedPage, normalizedPageSize, baseUrl);
+        CacheAdminSearchResult(searchCacheKey, response);
+        return response;
     }
 
     public async Task<ShortLinkSummaryResponse> GetSummaryAsync(UserContext currentUser, bool onlyMine = false)
     {
+        var cacheKey = (!currentUser.IsAdmin || onlyMine)
+            ? $"ShortLinkSummary:User:{currentUser.UserId}"
+            : SummaryAllCacheKey;
+
+        if (_memoryCache is not null && _memoryCache.TryGetValue(cacheKey, out ShortLinkSummaryResponse? cachedSummary) && cachedSummary is not null)
+        {
+            return cachedSummary;
+        }
+
         var query = ApplyScopeFilter(_dbContext.ShortLinks.AsNoTracking(), currentUser, onlyMine);
 
         // Gom 3 truy vấn COUNT / COUNT(IsActive) / SUM(ClickCount) thành 1 lượt quét duy nhất trên Covering Index
@@ -131,28 +212,53 @@ public class LinkService : IShortLinkService
             })
             .FirstOrDefaultAsync();
 
+        ShortLinkSummaryResponse summary;
         if (aggregate is null || aggregate.TotalLinks == 0)
         {
-            return new ShortLinkSummaryResponse();
+            summary = new ShortLinkSummaryResponse();
+        }
+        else
+        {
+            // Lấy TOP 1 trực tiếp từ đỉnh Covering Index IX_ShortLinks_ClickCount_CreatedAt_Id_Covering (< 1 ms)
+            var topLink = await query
+                .OrderByDescending(x => x.ClickCount)
+                .ThenByDescending(x => x.CreatedAt)
+                .ThenByDescending(x => x.Id)
+                .Select(x => new { x.ShortCode, x.ClickCount })
+                .FirstOrDefaultAsync();
+
+            summary = new ShortLinkSummaryResponse
+            {
+                TotalLinks = aggregate.TotalLinks,
+                TotalClicks = aggregate.TotalClicks,
+                ActiveLinks = aggregate.ActiveLinks,
+                PausedLinks = aggregate.TotalLinks - aggregate.ActiveLinks,
+                TopLinkCode = topLink?.ShortCode,
+                TopLinkClicks = topLink?.ClickCount ?? 0
+            };
         }
 
-        // Lấy TOP 1 trực tiếp từ đỉnh Covering Index IX_ShortLinks_ClickCount_CreatedAt_Id_Covering (< 1 ms)
-        var topLink = await query
-            .OrderByDescending(x => x.ClickCount)
-            .ThenByDescending(x => x.CreatedAt)
-            .ThenByDescending(x => x.Id)
-            .Select(x => new { x.ShortCode, x.ClickCount })
-            .FirstOrDefaultAsync();
+        _memoryCache?.Set(cacheKey, summary, SummaryCacheTtl);
+        return summary;
+    }
 
-        return new ShortLinkSummaryResponse
+    private void CacheAdminSearchResult(string? cacheKey, PagedShortLinksResponse response)
+    {
+        if (cacheKey is not null && _memoryCache is not null)
         {
-            TotalLinks = aggregate.TotalLinks,
-            TotalClicks = aggregate.TotalClicks,
-            ActiveLinks = aggregate.ActiveLinks,
-            PausedLinks = aggregate.TotalLinks - aggregate.ActiveLinks,
-            TopLinkCode = topLink?.ShortCode,
-            TopLinkClicks = topLink?.ClickCount ?? 0
-        };
+            _memoryCache.Set(cacheKey, response, AdminSearchCacheTtl);
+        }
+    }
+
+    private void InvalidateSummaryCache(int? ownerUserId)
+    {
+        Interlocked.Increment(ref _adminSearchCacheVersion);
+        if (_memoryCache is null) return;
+        _memoryCache.Remove(SummaryAllCacheKey);
+        if (ownerUserId.HasValue && ownerUserId.Value > 0)
+        {
+            _memoryCache.Remove($"ShortLinkSummary:User:{ownerUserId.Value}");
+        }
     }
 
     public async Task<ShortCodeAvailabilityResponse> CheckShortCodeAvailabilityAsync(string shortCode, int? excludeId = null)
@@ -338,6 +444,7 @@ public class LinkService : IShortLinkService
             {
                 ShortCode = shortCode,
                 OriginalUrl = originalUrl,
+                OriginalHost = ExtractNormalizedHost(originalUrl),
                 Title = string.IsNullOrWhiteSpace(request.Title) ? null : request.Title.Trim(),
                 ExpiresAt = NormalizeExpiresAt(request.ExpiresAt),
                 OwnerUserId = currentUser.UserId > 0 ? currentUser.UserId : null,
@@ -352,6 +459,7 @@ public class LinkService : IShortLinkService
                 await _dbContext.SaveChangesAsync();
 
                 await _cache.SetAsync(ToCachedItem(entity));
+                InvalidateSummaryCache(entity.OwnerUserId);
                 _logger.LogInformation("UserId={UserId} đã tạo ShortLink Id={Id}, ShortCode={ShortCode} -> {OriginalUrl}", currentUser.UserId, entity.Id, entity.ShortCode, entity.OriginalUrl);
 
                 var response = MapToResponse(entity, baseUrl, new int[7], ownerUsername);
@@ -397,6 +505,7 @@ public class LinkService : IShortLinkService
             {
                 ShortCode = shortCode,
                 OriginalUrl = originalUrl,
+                OriginalHost = ExtractNormalizedHost(originalUrl),
                 Title = null,
                 ExpiresAt = expiresAt,
                 OwnerUserId = null,
@@ -410,6 +519,7 @@ public class LinkService : IShortLinkService
             {
                 await _dbContext.SaveChangesAsync();
                 await _cache.SetAsync(ToCachedItem(entity));
+                InvalidateSummaryCache(null);
 
                 _logger.LogInformation("Khách vãng lai tạo link nhanh ShortCode={ShortCode} -> {OriginalUrl} (hết hạn {ExpiresAt})", entity.ShortCode, entity.OriginalUrl, expiresAt);
 
@@ -476,6 +586,7 @@ public class LinkService : IShortLinkService
         var previousShortCode = entity.ShortCode;
 
         entity.OriginalUrl = originalUrl;
+        entity.OriginalHost = ExtractNormalizedHost(originalUrl);
         entity.ShortCode = shortCode;
         entity.Title = string.IsNullOrWhiteSpace(request.Title) ? null : request.Title.Trim();
         entity.ExpiresAt = NormalizeExpiresAt(request.ExpiresAt);
@@ -504,6 +615,7 @@ public class LinkService : IShortLinkService
             await _cache.RemoveAsync(previousShortCode);
         }
         await _cache.SetAsync(ToCachedItem(entity));
+        InvalidateSummaryCache(entity.OwnerUserId);
 
         _logger.LogInformation("UserId={UserId} đã cập nhật ShortLink Id={Id}, ShortCode={ShortCode}", currentUser.UserId, entity.Id, entity.ShortCode);
 
@@ -533,6 +645,7 @@ public class LinkService : IShortLinkService
         await _dbContext.SaveChangesAsync();
 
         await _cache.RemoveAsync(entity.ShortCode);
+        InvalidateSummaryCache(entity.OwnerUserId);
 
         _logger.LogInformation("UserId={UserId} đã đổi trạng thái ShortLink Id={Id} ({ShortCode}) -> IsActive={IsActive}", currentUser.UserId, entity.Id, entity.ShortCode, entity.IsActive);
 
@@ -555,10 +668,12 @@ public class LinkService : IShortLinkService
         }
 
         var deletedCode = entity.ShortCode;
+        var deletedOwnerId = entity.OwnerUserId;
         _dbContext.ShortLinks.Remove(entity);
         await _dbContext.SaveChangesAsync();
 
         await _cache.RemoveAsync(deletedCode);
+        InvalidateSummaryCache(deletedOwnerId);
 
         _logger.LogInformation("UserId={UserId} đã xóa ShortLink Id={Id} ({ShortCode})", currentUser.UserId, entity.Id, deletedCode);
         return new ServiceResult<bool>(true, Data: true, StatusCode: 204);
@@ -978,6 +1093,70 @@ OPTION (RECOMPILE);";
             }
         }
         return true;
+    }
+
+    public static string? ExtractNormalizedHost(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return null;
+        }
+
+        var host = uri.Host.Trim().ToLowerInvariant();
+        if (host.StartsWith("www.", StringComparison.Ordinal))
+        {
+            host = host[4..];
+        }
+
+        return host.Length <= 255 ? host : host[..255];
+    }
+
+    private static string? TryExtractHostSearchPrefix(string term)
+    {
+        var candidate = term.Trim();
+        if (candidate.Length is < 2 or > 255 || candidate.Contains(' '))
+        {
+            return null;
+        }
+
+        // Nếu Admin dán URL đầy đủ nhưng có path/query cụ thể (vd: https://example.com/item-50000)
+        // thì để Tầng 2 tìm chính xác trong OriginalUrl thay vì chỉ khớp theo tên miền.
+        if (candidate.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            candidate.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri)) return null;
+            var hasSpecificPath = !string.IsNullOrEmpty(uri.AbsolutePath) && uri.AbsolutePath != "/";
+            var hasQueryOrFrag = !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment);
+            if (hasSpecificPath || hasQueryOrFrag) return null;
+            return ExtractNormalizedHost(candidate);
+        }
+
+        candidate = candidate.ToLowerInvariant();
+        if (candidate.StartsWith("www.", StringComparison.Ordinal))
+        {
+            candidate = candidate[4..];
+        }
+
+        // Nếu có path/query dạng "example.com/item-50000" -> nhường cho Tầng 2 tìm chính xác
+        if (candidate.Contains('/') || candidate.Contains('?') || candidate.Contains('#'))
+        {
+            return null;
+        }
+
+        if (candidate.Length < 2) return null;
+
+        foreach (var ch in candidate)
+        {
+            if (!((ch >= 'a' && ch <= 'z') ||
+                  (ch >= '0' && ch <= '9') ||
+                  ch == '.' || ch == '-'))
+            {
+                return null;
+            }
+        }
+
+        return candidate;
     }
 
     private async Task TrackClickForCachedLinkAsync(int shortLinkId, string? ipAddress, string? userAgent, string? referer)

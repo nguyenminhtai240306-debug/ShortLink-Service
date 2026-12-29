@@ -67,6 +67,9 @@ public class AppDbContext : DbContext
                 .IsRequired()
                 .HasMaxLength(2048);
 
+            entity.Property(e => e.OriginalHost)
+                .HasMaxLength(255);
+
             entity.Property(e => e.Title)
                 .HasMaxLength(200);
 
@@ -98,6 +101,10 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => e.Title)
                 .IncludeProperties(e => new { e.CreatedAt, e.ClickCount, e.IsActive, e.OwnerUserId })
                 .HasDatabaseName("IX_ShortLinks_Title_Covering");
+
+            entity.HasIndex(e => e.OriginalHost)
+                .IncludeProperties(e => new { e.CreatedAt, e.ClickCount, e.IsActive, e.OwnerUserId })
+                .HasDatabaseName("IX_ShortLinks_OriginalHost_Covering");
 
             entity.HasIndex(e => e.IsActive);
 

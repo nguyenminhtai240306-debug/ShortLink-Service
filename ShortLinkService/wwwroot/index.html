@@ -104,15 +104,6 @@
             <span id="headerUsername" class="font-bold text-slate-800 max-w-[90px] sm:max-w-[130px] truncate"></span>
             <span id="headerRoleBadge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide shrink-0"></span>
           </div>
-          <button
-            id="openAdminUsersBtn"
-            type="button"
-            class="hidden inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 transition"
-            title="Quản lý danh sách người dùng (Admin)"
-          >
-            <i data-lucide="users" class="w-4 h-4"></i>
-            <span class="hidden md:inline">Người dùng</span>
-          </button>
           <a
             id="swaggerLink"
             href="/swagger"
@@ -481,8 +472,17 @@
       <!-- Tiêu đề & Thanh công cụ -->
       <div class="p-5 sm:p-6 border-b border-slate-100 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
+          <div class="flex flex-wrap items-center gap-2.5">
             <h2 id="tableSectionTitle" class="text-lg font-bold text-slate-900">Danh sách liên kết đã tạo</h2>
+            <button
+              id="openAdminUsersBtn"
+              type="button"
+              class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 shadow-sm transition"
+              title="Mở danh sách quản lý người dùng (10 tài khoản/trang)"
+            >
+              <i data-lucide="users" class="w-3.5 h-3.5"></i>
+              <span>Quản lý người dùng</span>
+            </button>
           </div>
           <div class="flex flex-wrap items-center gap-2 self-start sm:self-center">
             <!-- Bộ chuyển chế độ xem dành riêng cho Admin -->
@@ -508,16 +508,25 @@
         <!-- Tìm kiếm, Bộ lọc, Sắp xếp -->
         <div class="flex flex-col md:flex-row gap-3">
           <!-- Ô tìm kiếm -->
-          <div class="relative flex-1">
-            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
-              <i data-lucide="search" class="w-4 h-4"></i>
+          <div class="flex-1">
+            <div class="relative">
+              <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
+                <i data-lucide="search" class="w-4 h-4"></i>
+              </div>
+              <input
+                type="text"
+                id="searchInput"
+                placeholder="Tìm theo mã rút gọn, tên miền (vd: youtube.com), URL gốc hoặc tên gợi nhớ..."
+                class="w-full pl-10 pr-24 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition"
+              />
+              <div id="adminSearchSpinner" class="hidden pointer-events-none absolute inset-y-0 right-0 flex items-center gap-1.5 pr-3 text-xs font-medium text-indigo-600">
+                <span class="w-3.5 h-3.5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></span>
+                <span>Đang tìm...</span>
+              </div>
             </div>
-            <input
-              type="text"
-              id="searchInput"
-              placeholder="Tìm theo mã rút gọn, URL gốc hoặc tên gợi nhớ..."
-              class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition"
-            />
+            <p id="adminSearchHint" class="hidden text-[11px] text-amber-600 font-medium mt-1 pl-1">
+              Nhập tối thiểu 2 ký tự (hoặc bấm Enter) để tìm kiếm.
+            </p>
           </div>
 
           <!-- Bộ lọc trạng thái -->
@@ -928,34 +937,77 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL 6: QUẢN LÝ NGƯỜI DÙNG (CHỈ ADMIN) ==================== -->
+  <!-- ==================== MODAL 6: QUẢN LÝ NGƯỜI DÙNG (CHỈ ADMIN - TỰ ĐỘNG PHÂN TRANG 10 USER/TRANG) ==================== -->
   <div id="adminUsersModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm overflow-y-auto">
     <div class="bg-white rounded-2xl shadow-xl max-w-3xl w-full overflow-hidden animate-modal my-8">
-      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
         <div>
           <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
             <i data-lucide="users" class="w-5 h-5 text-purple-600"></i>
             Quản lý người dùng
+            <span id="adminUsersTotalBadge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-purple-700">0 tài khoản</span>
           </h3>
-          <p class="text-xs text-slate-500 mt-0.5">Danh sách tài khoản đã đăng ký và tổng số link/lượt click của từng người.</p>
+          <p class="text-xs text-slate-500 mt-0.5">Tự động phân trang tối đa 10 tài khoản mỗi trang</p>
         </div>
-        <button type="button" data-close-modal="adminUsersModal" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition">
+        <button type="button" data-close-modal="adminUsersModal" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition shrink-0">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
-      <div class="overflow-x-auto max-h-[65vh]">
+
+      <!-- Thanh tìm kiếm người dùng -->
+      <div class="px-6 py-3 bg-slate-50/70 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center gap-2.5">
+        <div class="relative flex-1">
+          <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+            <i data-lucide="search" class="w-4 h-4"></i>
+          </div>
+          <input
+            type="text"
+            id="adminUsersSearchInput"
+            placeholder="Tìm theo tên đăng nhập hoặc email..."
+            class="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition"
+          />
+        </div>
+        <button
+          type="button"
+          id="adminUsersRefreshBtn"
+          class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-600 transition shrink-0"
+        >
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          Làm mới
+        </button>
+      </div>
+
+      <div class="overflow-x-auto max-h-[58vh]">
         <table class="w-full text-left border-collapse text-sm">
           <thead>
             <tr class="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
               <th class="py-3 px-5">Tài khoản</th>
               <th class="py-3 px-5">Vai trò</th>
-              <th class="py-3 px-5 text-center">Số link</th>
-              <th class="py-3 px-5 text-center">Tổng click</th>
-              <th class="py-3 px-5 text-right">Ngày tạo</th>
+              <th class="py-3 px-5 text-center whitespace-nowrap">Số link</th>
+              <th class="py-3 px-5 text-center whitespace-nowrap">Tổng click</th>
+              <th class="py-3 px-5 text-right whitespace-nowrap">Ngày tạo</th>
             </tr>
           </thead>
           <tbody id="adminUsersTableBody" class="divide-y divide-slate-100"></tbody>
         </table>
+      </div>
+
+      <!-- Thanh phân trang tự động (10 user / trang) -->
+      <div id="adminUsersPaginationBar" class="hidden px-5 py-3.5 bg-slate-50/70 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-3">
+        <span id="adminUsersPaginationInfo" class="text-xs text-slate-600 text-center sm:text-left">Hiển thị 0–0 trên tổng 0 tài khoản</span>
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <div id="adminUsersPaginationButtons" class="flex flex-wrap items-center justify-center gap-1"></div>
+          <form id="adminUsersJumpForm" class="hidden inline-flex items-center gap-1.5 sm:pl-2 sm:border-l sm:border-slate-200">
+            <input
+              type="number"
+              id="adminUsersJumpInput"
+              min="1"
+              placeholder="Trang..."
+              class="w-16 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
+            />
+            <button type="submit" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 transition">Đi</button>
+          </form>
+        </div>
       </div>
     </div>
   </div>
@@ -1345,6 +1397,7 @@
         authRequiredSection.classList.add('hidden');
         appDashboard.classList.remove('hidden');
         adminScopeBar.classList.add('hidden');
+        if (adminUsersBtn) adminUsersBtn.classList.add('hidden');
         if (swaggerLink) swaggerLink.classList.add('hidden');
         tableTitle.textContent = 'Danh sách liên kết (Chế độ Demo)';
         return;
@@ -1381,6 +1434,7 @@
         authRequiredSection.classList.remove('hidden');
         appDashboard.classList.add('hidden');
         adminScopeBar.classList.add('hidden');
+        if (adminUsersBtn) adminUsersBtn.classList.add('hidden');
         if (swaggerLink) swaggerLink.classList.add('hidden');
       }
       lucide.createIcons();
@@ -1425,19 +1479,68 @@
       }
     }
 
+    const adminUsersPagination = {
+      page: 1,
+      pageSize: 10,
+      totalItems: 0,
+      totalPages: 1,
+      search: '',
+    };
+    let adminUsersSearchTimer = null;
+
     async function openAdminUsersModal() {
       if (!isAdminUser()) return;
-      const tbody = document.getElementById('adminUsersTableBody');
-      tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-400">Đang tải danh sách người dùng...</td></tr>';
+      adminUsersPagination.page = 1;
+      adminUsersPagination.search = '';
+      const searchInput = document.getElementById('adminUsersSearchInput');
+      if (searchInput) searchInput.value = '';
       openModal('adminUsersModal');
+      await loadAdminUsersPage(1);
+    }
+
+    async function loadAdminUsersPage(targetPage = 1) {
+      if (!isAdminUser()) return;
+      const tbody = document.getElementById('adminUsersTableBody');
+      const totalBadge = document.getElementById('adminUsersTotalBadge');
+      const bar = document.getElementById('adminUsersPaginationBar');
+
+      tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-400">Đang tải danh sách người dùng...</td></tr>';
 
       try {
-        const res = await authFetch(`${getApiRoot()}/auth/users`, { headers: { Accept: 'application/json' } });
+        const params = new URLSearchParams({
+          page: String(Math.max(1, targetPage)),
+          pageSize: String(adminUsersPagination.pageSize),
+        });
+        if (adminUsersPagination.search) {
+          params.set('search', adminUsersPagination.search);
+        }
+
+        const res = await authFetch(`${getApiRoot()}/auth/users/paged?${params.toString()}`, {
+          headers: { Accept: 'application/json' },
+        });
         if (!res.ok) {
           tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-rose-500">Không thể tải danh sách người dùng.</td></tr>';
+          bar.classList.add('hidden');
           return;
         }
-        const users = await res.json();
+
+        const data = await res.json();
+        const users = Array.isArray(data.items) ? data.items : [];
+        adminUsersPagination.page = data.page || 1;
+        adminUsersPagination.pageSize = data.pageSize || 10;
+        adminUsersPagination.totalItems = data.totalItems ?? users.length;
+        adminUsersPagination.totalPages = data.totalPages || 1;
+
+        if (totalBadge) {
+          totalBadge.textContent = `${adminUsersPagination.totalItems.toLocaleString('vi-VN')} tài khoản`;
+        }
+
+        if (users.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-400">Không tìm thấy tài khoản nào phù hợp.</td></tr>';
+          bar.classList.add('hidden');
+          return;
+        }
+
         tbody.innerHTML = users.map((u) => `
           <tr class="hover:bg-slate-50">
             <td class="py-3.5 px-5">
@@ -1451,12 +1554,77 @@
             </td>
             <td class="py-3.5 px-5 text-center font-semibold text-slate-800">${(u.linkCount || 0).toLocaleString('vi-VN')}</td>
             <td class="py-3.5 px-5 text-center font-semibold text-indigo-600">${(u.totalClicks || 0).toLocaleString('vi-VN')}</td>
-            <td class="py-3.5 px-5 text-right text-xs text-slate-500">${formatDateVN(u.createdAt)}</td>
+            <td class="py-3.5 px-5 text-right text-xs text-slate-500 whitespace-nowrap">${formatDateVN(u.createdAt)}</td>
           </tr>
         `).join('');
+
+        renderAdminUsersPagination(users.length);
       } catch {
         tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-rose-500">Lỗi kết nối tới server.</td></tr>';
+        bar.classList.add('hidden');
       }
+    }
+
+    function renderAdminUsersPagination(renderedCount) {
+      const bar = document.getElementById('adminUsersPaginationBar');
+      const infoEl = document.getElementById('adminUsersPaginationInfo');
+      const buttonsEl = document.getElementById('adminUsersPaginationButtons');
+      const jumpForm = document.getElementById('adminUsersJumpForm');
+      const jumpInput = document.getElementById('adminUsersJumpInput');
+
+      const { page, pageSize, totalItems, totalPages } = adminUsersPagination;
+      if (totalItems <= 0) {
+        bar.classList.add('hidden');
+        return;
+      }
+
+      bar.classList.remove('hidden');
+      const start = (page - 1) * pageSize + 1;
+      const end = Math.min(start + renderedCount - 1, totalItems);
+      infoEl.textContent = `Hiển thị ${start.toLocaleString('vi-VN')}–${end.toLocaleString('vi-VN')} trên tổng ${totalItems.toLocaleString('vi-VN')} tài khoản (Trang ${page.toLocaleString('vi-VN')}/${totalPages.toLocaleString('vi-VN')})`;
+
+      if (totalPages <= 1) {
+        buttonsEl.innerHTML = '';
+        jumpForm.classList.add('hidden');
+        return;
+      }
+
+      jumpForm.classList.remove('hidden');
+      jumpInput.max = String(totalPages);
+
+      const tokens = buildPageTokens(page, totalPages);
+      const baseBtn = 'min-w-[30px] h-7 px-2 rounded-lg text-xs font-semibold border transition inline-flex items-center justify-center';
+      const parts = [];
+
+      parts.push(`
+        <button type="button" data-admin-user-page="${page - 1}" ${page <= 1 ? 'disabled' : ''}
+          class="${baseBtn} ${page <= 1 ? 'bg-slate-100 text-slate-300 border-slate-200 cursor-not-allowed' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}">
+          ‹
+        </button>
+      `);
+
+      for (const token of tokens) {
+        if (token === '...') {
+          parts.push('<span class="px-1 text-xs text-slate-400 select-none">…</span>');
+        } else {
+          const isActive = token === page;
+          parts.push(`
+            <button type="button" data-admin-user-page="${token}"
+              class="${baseBtn} ${isActive ? 'bg-purple-600 text-white border-purple-600 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}">
+              ${token.toLocaleString('vi-VN')}
+            </button>
+          `);
+        }
+      }
+
+      parts.push(`
+        <button type="button" data-admin-user-page="${page + 1}" ${page >= totalPages ? 'disabled' : ''}
+          class="${baseBtn} ${page >= totalPages ? 'bg-slate-100 text-slate-300 border-slate-200 cursor-not-allowed' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}">
+          ›
+        </button>
+      `);
+
+      buttonsEl.innerHTML = parts.join('');
     }
 
     let activeListAbortController = null;
@@ -1488,6 +1656,12 @@
       }
       const controller = new AbortController();
       activeListAbortController = controller;
+
+      const searchSpinner = document.getElementById('adminSearchSpinner');
+      const showSearchLoading = document.getElementById('searchInput').value.trim().length > 0;
+      if (searchSpinner && showSearchLoading) {
+        searchSpinner.classList.remove('hidden');
+      }
 
       try {
         const searchQuery = document.getElementById('searchInput').value.trim();
@@ -1542,6 +1716,10 @@
         if (err && err.name === 'AbortError') return;
         if (!silent) {
           showToast(`Không kết nối được tới API (${err.message}). Hãy kiểm tra server ASP.NET Core đang chạy.`, 'error');
+        }
+      } finally {
+        if (searchSpinner && activeListAbortController === controller) {
+          searchSpinner.classList.add('hidden');
         }
       }
     }
@@ -2778,12 +2956,38 @@
 
     document.getElementById('searchInput').addEventListener('input', () => {
       pagination.page = 1;
+      const hintEl = document.getElementById('adminSearchHint');
+      if (appConfig.demoMode) {
+        if (hintEl) hintEl.classList.add('hidden');
+        renderTable();
+        return;
+      }
+
+      clearTimeout(searchDebounceTimer);
+      const val = document.getElementById('searchInput').value.trim();
+
+      // Áp dụng chung cho cả User và Admin: yêu cầu >= 2 ký tự khi đang gõ (tránh gửi truy vấn thừa cho 1 chữ cái) + debounce 450ms
+      if (val.length === 1) {
+        if (hintEl) hintEl.classList.remove('hidden');
+        return;
+      }
+      if (hintEl) hintEl.classList.add('hidden');
+
+      searchDebounceTimer = setTimeout(() => loadLinks(true, false), 450);
+    });
+
+    document.getElementById('searchInput').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      pagination.page = 1;
+      const hintEl = document.getElementById('adminSearchHint');
+      if (hintEl) hintEl.classList.add('hidden');
       if (appConfig.demoMode) {
         renderTable();
         return;
       }
       clearTimeout(searchDebounceTimer);
-      searchDebounceTimer = setTimeout(() => loadLinks(true, false), 350);
+      loadLinks(true, false);
     });
 
     document.getElementById('statusFilter').addEventListener('change', () => {
@@ -2871,6 +3075,37 @@
     document.getElementById('authTabLogin').addEventListener('click', () => switchAuthTab('login'));
     document.getElementById('authTabRegister').addEventListener('click', () => switchAuthTab('register'));
     document.getElementById('openAdminUsersBtn').addEventListener('click', openAdminUsersModal);
+
+    document.getElementById('adminUsersRefreshBtn').addEventListener('click', () => {
+      loadAdminUsersPage(adminUsersPagination.page);
+    });
+
+    document.getElementById('adminUsersSearchInput').addEventListener('input', (e) => {
+      adminUsersPagination.search = e.target.value.trim();
+      adminUsersPagination.page = 1;
+      clearTimeout(adminUsersSearchTimer);
+      adminUsersSearchTimer = setTimeout(() => loadAdminUsersPage(1), 300);
+    });
+
+    document.getElementById('adminUsersPaginationButtons').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-admin-user-page]');
+      if (!btn || btn.disabled) return;
+      const target = parseInt(btn.dataset.adminUserPage, 10);
+      if (!isNaN(target) && target >= 1 && target <= adminUsersPagination.totalPages) {
+        loadAdminUsersPage(target);
+      }
+    });
+
+    document.getElementById('adminUsersJumpForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('adminUsersJumpInput');
+      const target = parseInt(input.value, 10);
+      if (!isNaN(target) && target >= 1) {
+        const clamped = Math.max(1, Math.min(target, adminUsersPagination.totalPages || 1));
+        loadAdminUsersPage(clamped);
+        input.value = '';
+      }
+    });
 
     document.getElementById('logoutBtn').addEventListener('click', async () => {
       try {

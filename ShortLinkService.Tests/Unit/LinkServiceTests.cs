@@ -317,4 +317,49 @@ public class LinkServiceTests
         var byClicks = await service.GetPagedAsync("http://localhost:5022", UserA, sort: "most_clicks");
         Assert.Equal(new[] { "bench-101", "other-999", "bench-100" }, byClicks.Items.Select(x => x.ShortCode).ToArray());
     }
+
+    [Fact]
+    public async Task AdminGlobalSearch_MatchesByOriginalHostAndTitlePrefix_AndAutoExtractsHostOnCreate()
+    {
+        var (service, db, _) = CreateSut();
+        await using var _ = db;
+
+        var created = await service.CreateAsync(new CreateShortLinkRequest
+        {
+            OriginalUrl = "https://www.github.com/dotnet/aspnetcore",
+            ShortCode = "gh-asp",
+            Title = "ASP.NET Core Repo"
+        }, "http://localhost:5022", UserA);
+
+        Assert.True(created.Success);
+        var saved = await db.ShortLinks.FindAsync(created.Data!.Id);
+        Assert.Equal("github.com", saved!.OriginalHost);
+
+        // Admin tìm theo tên miền (OriginalHost Index Seek)
+        var byHost = await service.GetPagedAsync("http://localhost:5022", Admin, search: "github.com");
+        Assert.Equal(1, byHost.TotalItems);
+        Assert.Equal("gh-asp", byHost.Items[0].ShortCode);
+
+        // Admin tìm theo URL root có www (chuẩn hóa bỏ www.)
+        var byRootUrl = await service.GetPagedAsync("http://localhost:5022", Admin, search: "https://www.github.com");
+        Assert.Equal(1, byRootUrl.TotalItems);
+        Assert.Equal("gh-asp", byRootUrl.Items[0].ShortCode);
+
+        // Admin tìm theo đầu Title (Title Index Seek)
+        var byTitlePrefix = await service.GetPagedAsync("http://localhost:5022", Admin, search: "ASP.NET Core");
+        Assert.Equal(1, byTitlePrefix.TotalItems);
+        Assert.Equal("gh-asp", byTitlePrefix.Items[0].ShortCode);
+
+        // User A (chủ sở hữu) cũng được hưởng tìm kiếm theo tên miền & đầu Title
+        var userAByHost = await service.GetPagedAsync("http://localhost:5022", UserA, search: "github.com");
+        var userAByTitle = await service.GetPagedAsync("http://localhost:5022", UserA, search: "ASP.NET Core");
+        Assert.Equal(1, userAByHost.TotalItems);
+        Assert.Equal(1, userAByTitle.TotalItems);
+
+        // User B không thấy link của User A dù tìm đúng tên miền / Title (đảm bảo cô lập dữ liệu)
+        var userBByHost = await service.GetPagedAsync("http://localhost:5022", UserB, search: "github.com");
+        var userBByTitle = await service.GetPagedAsync("http://localhost:5022", UserB, search: "ASP.NET Core");
+        Assert.Equal(0, userBByHost.TotalItems);
+        Assert.Equal(0, userBByTitle.TotalItems);
+    }
 }

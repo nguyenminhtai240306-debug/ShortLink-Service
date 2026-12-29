@@ -41,3 +41,14 @@ public class AdminUserListItemDto
     public int LinkCount { get; set; }
     public long TotalClicks { get; set; }
 }
+
+public class PagedAdminUsersResponse
+{
+    public List<AdminUserListItemDto> Items { get; set; } = new();
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = 10;
+    public int TotalItems { get; set; }
+    public int TotalPages { get; set; } = 1;
+    public bool HasPreviousPage => Page > 1;
+    public bool HasNextPage => Page < TotalPages;
+}

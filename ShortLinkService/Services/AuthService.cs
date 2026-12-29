@@ -89,21 +89,123 @@ public class AuthService : IAuthService
 
     public async Task<List<AdminUserListItemDto>> GetAllUsersForAdminAsync()
     {
-        return await _dbContext.Users
+        var users = await _dbContext.Users
             .AsNoTracking()
             .OrderByDescending(u => u.Role == UserRoles.Admin)
             .ThenByDescending(u => u.CreatedAt)
-            .Select(u => new AdminUserListItemDto
+            .ThenByDescending(u => u.Id)
+            .Select(u => new { u.Id, u.Username, u.Email, u.Role, u.CreatedAt })
+            .ToListAsync();
+
+        if (users.Count == 0)
+        {
+            return new List<AdminUserListItemDto>();
+        }
+
+        var statsMap = await GetLinkStatsByOwnerIdsAsync(users.Select(u => u.Id).ToList());
+        return users.Select(u =>
+        {
+            statsMap.TryGetValue(u.Id, out var stat);
+            return new AdminUserListItemDto
             {
                 Id = u.Id,
                 Username = u.Username,
                 Email = u.Email,
                 Role = u.Role,
                 CreatedAt = u.CreatedAt,
-                LinkCount = u.ShortLinks.Count,
-                TotalClicks = u.ShortLinks.Sum(l => (long?)l.ClickCount) ?? 0
+                LinkCount = stat.LinkCount,
+                TotalClicks = stat.TotalClicks
+            };
+        }).ToList();
+    }
+
+    public async Task<PagedAdminUsersResponse> GetPagedUsersForAdminAsync(int page = 1, int pageSize = 10, string? search = null)
+    {
+        var normalizedPageSize = Math.Clamp(pageSize, 1, 100);
+        var query = _dbContext.Users.AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(u =>
+                u.Username.Contains(term) ||
+                u.Email.Contains(term));
+        }
+
+        var totalItems = await query.CountAsync();
+        var totalPages = totalItems == 0 ? 1 : (int)Math.Ceiling(totalItems / (double)normalizedPageSize);
+        var normalizedPage = Math.Clamp(page, 1, totalPages);
+
+        if (totalItems == 0)
+        {
+            return new PagedAdminUsersResponse
+            {
+                Items = new List<AdminUserListItemDto>(),
+                Page = 1,
+                PageSize = normalizedPageSize,
+                TotalItems = 0,
+                TotalPages = 1
+            };
+        }
+
+        // Bước 1: Chỉ lấy đúng 10 User của trang hiện tại
+        var users = await query
+            .OrderByDescending(u => u.Role == UserRoles.Admin)
+            .ThenByDescending(u => u.CreatedAt)
+            .ThenByDescending(u => u.Id)
+            .Skip((normalizedPage - 1) * normalizedPageSize)
+            .Take(normalizedPageSize)
+            .Select(u => new { u.Id, u.Username, u.Email, u.Role, u.CreatedAt })
+            .ToListAsync();
+
+        // Bước 2 (Deferred Aggregation): Chỉ gom nhóm đếm Link & Click cho đúng 10 UserId này trên Covering Index
+        var statsMap = await GetLinkStatsByOwnerIdsAsync(users.Select(u => u.Id).ToList());
+
+        var items = users.Select(u =>
+        {
+            statsMap.TryGetValue(u.Id, out var stat);
+            return new AdminUserListItemDto
+            {
+                Id = u.Id,
+                Username = u.Username,
+                Email = u.Email,
+                Role = u.Role,
+                CreatedAt = u.CreatedAt,
+                LinkCount = stat.LinkCount,
+                TotalClicks = stat.TotalClicks
+            };
+        }).ToList();
+
+        return new PagedAdminUsersResponse
+        {
+            Items = items,
+            Page = normalizedPage,
+            PageSize = normalizedPageSize,
+            TotalItems = totalItems,
+            TotalPages = totalPages
+        };
+    }
+
+    private async Task<Dictionary<int, (int LinkCount, long TotalClicks)>> GetLinkStatsByOwnerIdsAsync(List<int> userIds)
+    {
+        if (userIds.Count == 0)
+        {
+            return new Dictionary<int, (int, long)>();
+        }
+
+        var grouped = await _dbContext.ShortLinks
+            .AsNoTracking()
+            .Where(l => l.OwnerUserId.HasValue && userIds.Contains(l.OwnerUserId.Value))
+            .GroupBy(l => l.OwnerUserId!.Value)
+            .Select(g => new
+            {
+                OwnerUserId = g.Key,
+                LinkCount = g.Count(),
+                TotalClicks = g.Sum(l => (long)l.ClickCount)
             })
             .ToListAsync();
+
+        return grouped.ToDictionary(x => x.OwnerUserId, x => (x.LinkCount, x.TotalClicks));
     }
 
     private AuthResponse GenerateAuthResponse(User user)

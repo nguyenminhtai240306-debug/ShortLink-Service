@@ -83,6 +83,10 @@ namespace ShortLinkService.Migrations
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
+                    b.Property<string>("OriginalHost")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
                     b.Property<string>("OriginalUrl")
                         .IsRequired()
                         .HasMaxLength(2048)
@@ -103,6 +107,11 @@ namespace ShortLinkService.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("IsActive");
+
+                    b.HasIndex("OriginalHost")
+                        .HasDatabaseName("IX_ShortLinks_OriginalHost_Covering");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("OriginalHost"), new[] { "CreatedAt", "ClickCount", "IsActive", "OwnerUserId" });
 
                     b.HasIndex("ShortCode")
                         .IsUnique();

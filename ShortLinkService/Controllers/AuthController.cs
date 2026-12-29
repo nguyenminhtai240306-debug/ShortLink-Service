@@ -107,4 +107,21 @@ public class AuthController : ControllerBase
         var users = await _authService.GetAllUsersForAdminAsync();
         return Ok(users);
     }
+
+    /// <summary>
+    /// [Chỉ Admin] Xem danh sách người dùng có phân trang (mặc định 10 tài khoản/trang) và tìm kiếm theo username/email
+    /// </summary>
+    [HttpGet("users/paged")]
+    [Authorize(Roles = UserRoles.Admin)]
+    [ProducesResponseType(typeof(PagedAdminUsersResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<PagedAdminUsersResponse>> GetPagedUsers(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? search = null)
+    {
+        var result = await _authService.GetPagedUsersForAdminAsync(page, pageSize, search);
+        return Ok(result);
+    }
 }

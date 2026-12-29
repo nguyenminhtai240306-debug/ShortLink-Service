@@ -15,6 +15,11 @@ public class ShortLink
     public string OriginalUrl { get; set; } = string.Empty;
 
     /// <summary>
+    /// Tên miền chuẩn hóa trích từ URL gốc (ví dụ: youtube.com, github.com) phục vụ tìm kiếm Index Seek nhanh cho Admin
+    /// </summary>
+    public string? OriginalHost { get; set; }
+
+    /// <summary>
     /// Tên gợi nhớ / ghi chú tùy chọn
     /// </summary>
     public string? Title { get; set; }

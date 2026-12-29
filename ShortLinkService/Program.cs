@@ -23,10 +23,12 @@ builder.Host.UseSerilog((context, services, configuration) =>
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-// 2. Đăng ký Redis Cache (fallback an toàn nếu chưa bật Redis) & các Service nghiệp vụ
+// 2. Đăng ký MemoryCache (cache ngắn hạn cho KPI Summary & Admin Search), Redis Cache (fallback an toàn) & các Service nghiệp vụ
+builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<IShortLinkCache, RedisShortLinkCache>();
 builder.Services.AddScoped<IShortLinkService, LinkService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddHostedService<AdminDatabaseWarmupService>();
 
 // 3. Xác thực Session truyền thống (lưu phiên trên RAM Server + Cookie HttpOnly, phân quyền User / Admin)
 if (builder.Environment.IsEnvironment("Testing"))

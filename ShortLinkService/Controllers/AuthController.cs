@@ -11,8 +11,6 @@ namespace ShortLinkService.Controllers;
 [Route("api/auth")]
 public class AuthController : ControllerBase
 {
-    public const string SwaggerAuthCookieName = "shortlink_swagger_token";
-
     private readonly IAuthService _authService;
 
     public AuthController(IAuthService authService)
@@ -21,7 +19,7 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Đăng ký tài khoản người dùng mới (vai trò mặc định: User)
+    /// Đăng ký tài khoản người dùng mới (vai trò mặc định: User) và khởi tạo Session đăng nhập
     /// </summary>
     [HttpPost("register")]
     [AllowAnonymous]
@@ -36,14 +34,12 @@ public class AuthController : ControllerBase
             return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
         }
 
-        // User thường không được mở Swagger -> xóa cookie Swagger nếu còn từ phiên Admin cũ
-        Response.Cookies.Delete(SwaggerAuthCookieName, new CookieOptions { Path = "/swagger" });
-
+        SessionAuthHelper.SignIn(HttpContext.Session, result.Data!.User);
         return StatusCode(StatusCodes.Status201Created, result.Data);
     }
 
     /// <summary>
-    /// Đăng nhập bằng Username hoặc Email để nhận JWT Bearer Token
+    /// Đăng nhập bằng Username hoặc Email để khởi tạo phiên Session (Cookie HttpOnly)
     /// </summary>
     [HttpPost("login")]
     [AllowAnonymous]
@@ -58,35 +54,19 @@ public class AuthController : ControllerBase
             return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
         }
 
-        // Chỉ cấp cookie HttpOnly truy cập Swagger khi tài khoản là Admin
-        if (result.Data!.User.Role == UserRoles.Admin)
-        {
-            Response.Cookies.Append(SwaggerAuthCookieName, result.Data.Token, new CookieOptions
-            {
-                HttpOnly = true,
-                SameSite = SameSiteMode.Lax,
-                Secure = Request.IsHttps,
-                Expires = result.Data.ExpiresAt,
-                Path = "/swagger"
-            });
-        }
-        else
-        {
-            Response.Cookies.Delete(SwaggerAuthCookieName, new CookieOptions { Path = "/swagger" });
-        }
-
+        SessionAuthHelper.SignIn(HttpContext.Session, result.Data!.User);
         return Ok(result.Data);
     }
 
     /// <summary>
-    /// Đăng xuất (xóa cookie truy cập Swagger của Admin nếu có)
+    /// Đăng xuất (xóa sạch dữ liệu Session phía server và xóa cookie phiên ngay lập tức)
     /// </summary>
     [HttpPost("logout")]
     [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public IActionResult Logout()
     {
-        Response.Cookies.Delete(SwaggerAuthCookieName, new CookieOptions { Path = "/swagger" });
+        SessionAuthHelper.SignOut(HttpContext);
         return NoContent();
     }
 

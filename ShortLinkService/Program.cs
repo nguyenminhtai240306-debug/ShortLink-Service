@@ -1,16 +1,12 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Text;
 using System.Threading.RateLimiting;
 using FluentValidation;
 using FluentValidation.AspNetCore;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Serilog;
-using ShortLinkService.Controllers;
 using ShortLinkService.Data;
 using ShortLinkService.Entities;
 using ShortLinkService.Services;
@@ -32,30 +28,35 @@ builder.Services.AddSingleton<IShortLinkCache, RedisShortLinkCache>();
 builder.Services.AddScoped<IShortLinkService, LinkService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 
-// 3. Xác thực JWT Bearer & Phân quyền (User / Admin)
-var jwtSecretKey = builder.Configuration["Jwt:SecretKey"]
-    ?? throw new InvalidOperationException("Thiếu cấu hình Jwt:SecretKey trong appsettings.json.");
-var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "ShortLinkService";
-var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "ShortLinkServiceUsers";
-
-var jwtValidationParameters = new TokenValidationParameters
+// 3. Xác thực Session truyền thống (lưu phiên trên RAM Server + Cookie HttpOnly, phân quyền User / Admin)
+if (builder.Environment.IsEnvironment("Testing"))
 {
-    ValidateIssuer = true,
-    ValidateAudience = true,
-    ValidateLifetime = true,
-    ValidateIssuerSigningKey = true,
-    ValidIssuer = jwtIssuer,
-    ValidAudience = jwtAudience,
-    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecretKey)),
-    ClockSkew = TimeSpan.FromMinutes(1)
-};
+    builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+}
+else
+{
+    var keysDir = new DirectoryInfo(Path.Combine(builder.Environment.ContentRootPath, "DataProtectionKeys"));
+    builder.Services.AddDataProtection()
+        .PersistKeysToFileSystem(keysDir)
+        .SetApplicationName("ShortLinkService");
+}
+
+var sessionTimeoutMinutes = builder.Configuration.GetValue("Session:IdleTimeoutMinutes", 720);
+builder.Services.AddDistributedMemoryCache();
+builder.Services.AddSession(options =>
+{
+    options.Cookie.Name = SessionAuthDefaults.CookieName;
+    options.Cookie.HttpOnly = true;
+    options.Cookie.IsEssential = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    options.IdleTimeout = TimeSpan.FromMinutes(sessionTimeoutMinutes > 0 ? sessionTimeoutMinutes : 720);
+});
 
 builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.TokenValidationParameters = jwtValidationParameters;
-    });
+    .AddAuthentication(SessionAuthDefaults.AuthenticationScheme)
+    .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(
+        SessionAuthDefaults.AuthenticationScheme, _ => { });
 
 builder.Services.AddAuthorization();
 
@@ -83,13 +84,14 @@ builder.Services.AddRateLimiter(options =>
             }));
 });
 
-// 4. CORS (cho phép Frontend gọi API thuận tiện khi phát triển)
+// 4. CORS (hỗ trợ gửi kèm Cookie Session khi cần)
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAll", policy =>
-        policy.AllowAnyOrigin()
+        policy.SetIsOriginAllowed(_ => true)
               .AllowAnyMethod()
-              .AllowAnyHeader());
+              .AllowAnyHeader()
+              .AllowCredentials());
 });
 
 builder.Services.AddControllers();
@@ -102,33 +104,7 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title = "ShortLink Service API",
         Version = "v1",
-        Description = "Dịch vụ rút gọn URL đa người dùng (User & Admin, JWT Auth, ASP.NET Core 8 + EF Core + SQL Server + Redis)."
-    });
-
-    // Hỗ trợ nút Authorize (Bearer JWT) ngay trên Swagger UI
-    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
-    {
-        Name = "Authorization",
-        Type = SecuritySchemeType.Http,
-        Scheme = "bearer",
-        BearerFormat = "JWT",
-        In = ParameterLocation.Header,
-        Description = "Dán JWT Token lấy từ POST /api/auth/login (không cần gõ chữ 'Bearer ')."
-    });
-
-    options.AddSecurityRequirement(new OpenApiSecurityRequirement
-    {
-        {
-            new OpenApiSecurityScheme
-            {
-                Reference = new OpenApiReference
-                {
-                    Type = ReferenceType.SecurityScheme,
-                    Id = "Bearer"
-                }
-            },
-            Array.Empty<string>()
-        }
+        Description = "Dịch vụ rút gọn URL đa người dùng (User & Admin, Session Auth với Cookie HttpOnly, ASP.NET Core 8 + EF Core + SQL Server + Redis)."
     });
 });
 
@@ -137,42 +113,31 @@ var app = builder.Build();
 // Tự động khởi tạo tài khoản Admin mặc định nếu chưa có
 await AdminSeeder.SeedDefaultAdminAsync(app.Services);
 
-// Configure the HTTP request pipeline.
+app.UseCors("AllowAll");
+
+// Phục vụ giao diện Frontend tại wwwroot/index.html
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
+// Ghi log gọn mỗi HTTP request (Method, Path, StatusCode, Elapsed ms)
+app.UseSerilogRequestLogging();
+
+app.UseRateLimiter();
+
+// Bật Session trước Authentication để SessionAuthenticationHandler đọc được phiên đăng nhập
+app.UseSession();
+app.UseAuthentication();
+app.UseAuthorization();
+
+// Configure Swagger (chỉ cho phép Admin đã đăng nhập Session truy cập)
 if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
 {
-    // Chặn khách vãng lai và User thường truy cập /swagger (kể cả gõ trực tiếp URL hoặc swagger.json)
     app.Use(async (context, next) =>
     {
         if (context.Request.Path.StartsWithSegments("/swagger"))
         {
-            string? token = null;
-
-            // 1. Ưu tiên đọc Bearer Token từ Header (nếu gọi bằng tool/test)
-            var authHeader = context.Request.Headers.Authorization.ToString();
-            if (authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-            {
-                token = authHeader["Bearer ".Length..].Trim();
-            }
-
-            // 2. Nếu mở trực tiếp trên trình duyệt -> đọc cookie HttpOnly đã cấp riêng cho Admin
-            if (string.IsNullOrEmpty(token))
-            {
-                context.Request.Cookies.TryGetValue(AuthController.SwaggerAuthCookieName, out token);
-            }
-
-            var isAdmin = false;
-            if (!string.IsNullOrEmpty(token))
-            {
-                try
-                {
-                    var principal = new JwtSecurityTokenHandler().ValidateToken(token, jwtValidationParameters, out _);
-                    isAdmin = principal.IsInRole(UserRoles.Admin);
-                }
-                catch
-                {
-                    isAdmin = false;
-                }
-            }
+            var isAdmin = context.User.Identity?.IsAuthenticated == true
+                          && context.User.IsInRole(UserRoles.Admin);
 
             if (!isAdmin)
             {
@@ -192,19 +157,6 @@ if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
     app.UseSwagger();
     app.UseSwaggerUI();
 }
-
-app.UseCors("AllowAll");
-
-// Phục vụ giao diện Frontend tại wwwroot/index.html
-app.UseDefaultFiles();
-app.UseStaticFiles();
-
-// Ghi log gọn mỗi HTTP request (Method, Path, StatusCode, Elapsed ms)
-app.UseSerilogRequestLogging();
-
-app.UseRateLimiter();
-app.UseAuthentication();
-app.UseAuthorization();
 
 app.MapControllers();
 

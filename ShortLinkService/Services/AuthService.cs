@@ -1,9 +1,5 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 using ShortLinkService.Data;
 using ShortLinkService.DTOs;
 using ShortLinkService.Entities;
@@ -112,36 +108,11 @@ public class AuthService : IAuthService
 
     private AuthResponse GenerateAuthResponse(User user)
     {
-        var secretKey = _configuration["Jwt:SecretKey"]
-            ?? throw new InvalidOperationException("Thiếu cấu hình Jwt:SecretKey.");
-        var issuer = _configuration["Jwt:Issuer"] ?? "ShortLinkService";
-        var audience = _configuration["Jwt:Audience"] ?? "ShortLinkServiceUsers";
-        var expirationMinutes = _configuration.GetValue("Jwt:ExpirationMinutes", 720);
-
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey));
-        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-        var expiresAt = DateTime.UtcNow.AddMinutes(expirationMinutes > 0 ? expirationMinutes : 720);
-
-        var claims = new List<Claim>
-        {
-            new(ClaimTypes.NameIdentifier, user.Id.ToString()),
-            new(ClaimTypes.Name, user.Username),
-            new(ClaimTypes.Email, user.Email),
-            new(ClaimTypes.Role, user.Role),
-            new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
-        };
-
-        var token = new JwtSecurityToken(
-            issuer: issuer,
-            audience: audience,
-            claims: claims,
-            expires: expiresAt,
-            signingCredentials: creds);
+        var timeoutMinutes = _configuration.GetValue("Session:IdleTimeoutMinutes", 720);
+        var expiresAt = DateTime.UtcNow.AddMinutes(timeoutMinutes > 0 ? timeoutMinutes : 720);
 
         return new AuthResponse
         {
-            Token = new JwtSecurityTokenHandler().WriteToken(token),
             ExpiresAt = expiresAt,
             User = MapProfile(user)
         };

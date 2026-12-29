@@ -285,4 +285,36 @@ public class LinkServiceTests
         Assert.True(available.IsValid);
         Assert.True(available.IsAvailable);
     }
+
+    [Fact]
+    public async Task GetPagedAsync_OptimizedSearchAndMostClicksSort_WorkAccurately()
+    {
+        var (service, db, _) = CreateSut();
+        await using var _ = db;
+
+        db.ShortLinks.AddRange(
+            new ShortLink { ShortCode = "bench-100", OriginalUrl = "https://example.com/alpha-page", Title = "Alpha Title", OwnerUserId = UserA.UserId, ClickCount = 50, CreatedAt = DateTime.UtcNow.AddMinutes(-3) },
+            new ShortLink { ShortCode = "bench-101", OriginalUrl = "https://example.com/special-item-50000", Title = "Beta Title", OwnerUserId = UserA.UserId, ClickCount = 200, CreatedAt = DateTime.UtcNow.AddMinutes(-2) },
+            new ShortLink { ShortCode = "other-999", OriginalUrl = "https://example.com/gamma", Title = "Chiến dịch Tết", OwnerUserId = UserA.UserId, ClickCount = 120, CreatedAt = DateTime.UtcNow.AddMinutes(-1) }
+        );
+        await db.SaveChangesAsync();
+
+        // Tìm theo tiền tố ShortCode (Tầng 1 Index Seek)
+        var byCodePrefix = await service.GetPagedAsync("http://localhost:5022", UserA, search: "bench-10");
+        Assert.Equal(2, byCodePrefix.TotalItems);
+
+        // Tìm theo chuỗi con bên trong URL gốc (Tầng 2)
+        var byUrlPart = await service.GetPagedAsync("http://localhost:5022", UserA, search: "special-item-50000");
+        Assert.Equal(1, byUrlPart.TotalItems);
+        Assert.Equal("bench-101", byUrlPart.Items[0].ShortCode);
+
+        // Tìm theo Title tiếng Việt (Tầng 2)
+        var byTitle = await service.GetPagedAsync("http://localhost:5022", UserA, search: "Chiến dịch");
+        Assert.Equal(1, byTitle.TotalItems);
+        Assert.Equal("other-999", byTitle.Items[0].ShortCode);
+
+        // Sắp xếp most_clicks giữ đúng thứ tự giảm dần (Deferred Join)
+        var byClicks = await service.GetPagedAsync("http://localhost:5022", UserA, sort: "most_clicks");
+        Assert.Equal(new[] { "bench-101", "other-999", "bench-100" }, byClicks.Items.Select(x => x.ShortCode).ToArray());
+    }
 }

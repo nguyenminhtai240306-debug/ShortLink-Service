@@ -102,16 +102,33 @@ namespace ShortLinkService.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ClickCount");
-
-                    b.HasIndex("CreatedAt");
-
                     b.HasIndex("IsActive");
-
-                    b.HasIndex("OwnerUserId");
 
                     b.HasIndex("ShortCode")
                         .IsUnique();
+
+                    b.HasIndex("Title")
+                        .HasDatabaseName("IX_ShortLinks_Title_Covering");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Title"), new[] { "CreatedAt", "ClickCount", "IsActive", "OwnerUserId" });
+
+                    b.HasIndex("CreatedAt", "Id")
+                        .IsDescending()
+                        .HasDatabaseName("IX_ShortLinks_CreatedAt_Id_Covering");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CreatedAt", "Id"), new[] { "IsActive", "OwnerUserId" });
+
+                    b.HasIndex("ClickCount", "CreatedAt", "Id")
+                        .IsDescending()
+                        .HasDatabaseName("IX_ShortLinks_ClickCount_CreatedAt_Id_Covering");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ClickCount", "CreatedAt", "Id"), new[] { "ShortCode", "IsActive", "OwnerUserId" });
+
+                    b.HasIndex("OwnerUserId", "CreatedAt", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("IX_ShortLinks_OwnerUserId_CreatedAt_Id_Covering");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("OwnerUserId", "CreatedAt", "Id"), new[] { "IsActive", "ClickCount" });
 
                     b.ToTable("ShortLinks", (string)null);
                 });

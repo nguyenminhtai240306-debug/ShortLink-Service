@@ -26,3 +26,4 @@ Desktop.ini
 # Local secrets / env
 .env
 appsettings.Local.json
+DataProtectionKeys/

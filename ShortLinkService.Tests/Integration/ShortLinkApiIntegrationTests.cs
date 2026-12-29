@@ -1,8 +1,8 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using ShortLinkService.DTOs;
+using ShortLinkService.Services;
 
 namespace ShortLinkService.Tests.Integration;
 
@@ -16,7 +16,11 @@ public class ShortLinkApiIntegrationTests : IClassFixture<CustomWebApplicationFa
     }
 
     private HttpClient CreateAnonymousClient() =>
-        _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = true
+        });
 
     private async Task<(HttpClient client, AuthResponse auth)> CreateRegisteredUserClientAsync(string username)
     {
@@ -30,7 +34,6 @@ public class ShortLinkApiIntegrationTests : IClassFixture<CustomWebApplicationFa
         Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
 
         var auth = (await resp.Content.ReadFromJsonAsync<AuthResponse>())!;
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.Token);
         return (client, auth);
     }
 
@@ -43,9 +46,6 @@ public class ShortLinkApiIntegrationTests : IClassFixture<CustomWebApplicationFa
             Password = "Admin@123"
         });
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
-
-        var auth = (await resp.Content.ReadFromJsonAsync<AuthResponse>())!;
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.Token);
         return client;
     }
 
@@ -277,7 +277,7 @@ public class ShortLinkApiIntegrationTests : IClassFixture<CustomWebApplicationFa
         });
         Assert.Equal(HttpStatusCode.BadRequest, badResp.StatusCode);
 
-        // URL hợp lệ -> 201 Created, mã ngẫu nhiên 6 ký tự, tự hết hạn sau ~7 ngày
+        // URL hợp lệ -> 201 Created, mã ngẫu nhiên 6 ký tự, tự hết hạn sau ~3 ngày
         var okResp = await anon.PostAsJsonAsync("/api/links/public", new PublicShortenRequest
         {
             OriginalUrl = "https://learn.microsoft.com/en-us/aspnet/core/"
@@ -287,7 +287,7 @@ public class ShortLinkApiIntegrationTests : IClassFixture<CustomWebApplicationFa
         var created = await okResp.Content.ReadFromJsonAsync<PublicShortenResponse>();
         Assert.NotNull(created);
         Assert.Equal(6, created!.ShortCode.Length);
-        Assert.True(created.ExpiresAt > DateTime.UtcNow.AddDays(6));
+        Assert.True(created.ExpiresAt > DateTime.UtcNow.AddDays(2));
 
         // Bấm mở link vừa tạo mà không cần đăng nhập -> 302 Found
         var redirectResp = await anon.GetAsync($"/{created.ShortCode}");
@@ -301,23 +301,47 @@ public class ShortLinkApiIntegrationTests : IClassFixture<CustomWebApplicationFa
         using var anon = CreateAnonymousClient();
         var (regularUser, _) = await CreateRegisteredUserClientAsync($"swg_{Guid.NewGuid():N}"[..16]);
         using var _u = regularUser;
-        using var admin = await CreateAdminClientAsync();
+        using var admin = CreateAnonymousClient();
+
+        var loginResp = await admin.PostAsJsonAsync("/api/auth/login", new LoginRequest
+        {
+            Identifier = "admin",
+            Password = "Admin@123"
+        });
+        Assert.Equal(HttpStatusCode.OK, loginResp.StatusCode);
+
+        // Lấy lại giá trị cookie Session trước khi đăng xuất để kiểm tra chống dùng lại sau logout
+        var setCookie = loginResp.Headers.TryGetValues("Set-Cookie", out var cookieValues)
+            ? cookieValues.FirstOrDefault(v => v.StartsWith($"{SessionAuthDefaults.CookieName}=", StringComparison.Ordinal))
+            : null;
+        Assert.False(string.IsNullOrWhiteSpace(setCookie));
+        var rawSessionCookiePair = setCookie!.Split(';')[0];
 
         // 1. Khách vãng lai gõ trực tiếp /swagger hoặc /swagger/v1/swagger.json -> 403 Forbidden
         Assert.Equal(HttpStatusCode.Forbidden, (await anon.GetAsync("/swagger/index.html")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await anon.GetAsync("/swagger/v1/swagger.json")).StatusCode);
 
-        // 2. User thường (kể cả đã đăng nhập có JWT Token) -> 403 Forbidden
+        // 2. User thường (kể cả đã đăng nhập có Session hợp lệ) -> 403 Forbidden
         Assert.Equal(HttpStatusCode.Forbidden, (await regularUser.GetAsync("/swagger/index.html")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await regularUser.GetAsync("/swagger/v1/swagger.json")).StatusCode);
 
-        // 3. Admin đã đăng nhập -> 200 OK
+        // 3. Admin đã đăng nhập Session -> 200 OK
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/swagger/v1/swagger.json")).StatusCode);
 
-        // 4. Sau khi Admin gọi logout (cookie bị xóa) & bỏ header Bearer -> bị chặn lại 403
+        // 4. Sau khi Admin gọi logout -> Session bị xóa ở Server: bị chặn ngay 403 (/swagger) và 401 (/api/auth/me)
         var logoutResp = await admin.PostAsync("/api/auth/logout", null);
         Assert.Equal(HttpStatusCode.NoContent, logoutResp.StatusCode);
-        admin.DefaultRequestHeaders.Authorization = null;
         Assert.Equal(HttpStatusCode.Forbidden, (await admin.GetAsync("/swagger/v1/swagger.json")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await admin.GetAsync("/api/auth/me")).StatusCode);
+
+        // 5. Ngay cả khi kẻ tấn công gửi lại Cookie Session cũ trước khi logout -> Server đã xóa phiên nên vẫn bị từ chối!
+        using var replayClient = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = false
+        });
+        replayClient.DefaultRequestHeaders.Add("Cookie", rawSessionCookiePair);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await replayClient.GetAsync("/api/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await replayClient.GetAsync("/swagger/v1/swagger.json")).StatusCode);
     }
 }

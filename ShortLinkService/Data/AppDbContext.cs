@@ -79,11 +79,27 @@ public class AppDbContext : DbContext
             entity.Property(e => e.CreatedAt)
                 .HasDefaultValueSql("GETUTCDATE()");
 
-            // Index hỗ trợ phân trang, lọc trạng thái, sắp xếp và lọc theo chủ sở hữu trên hàng triệu bản ghi
-            entity.HasIndex(e => e.CreatedAt);
-            entity.HasIndex(e => e.ClickCount);
+            // Composite Covering Indexes tối ưu phân trang (Deferred Join), sắp xếp, KPI và tìm kiếm trên hàng triệu bản ghi
+            entity.HasIndex(e => new { e.CreatedAt, e.Id })
+                .IsDescending(true, true)
+                .IncludeProperties(e => new { e.IsActive, e.OwnerUserId })
+                .HasDatabaseName("IX_ShortLinks_CreatedAt_Id_Covering");
+
+            entity.HasIndex(e => new { e.ClickCount, e.CreatedAt, e.Id })
+                .IsDescending(true, true, true)
+                .IncludeProperties(e => new { e.ShortCode, e.IsActive, e.OwnerUserId })
+                .HasDatabaseName("IX_ShortLinks_ClickCount_CreatedAt_Id_Covering");
+
+            entity.HasIndex(e => new { e.OwnerUserId, e.CreatedAt, e.Id })
+                .IsDescending(false, true, true)
+                .IncludeProperties(e => new { e.IsActive, e.ClickCount })
+                .HasDatabaseName("IX_ShortLinks_OwnerUserId_CreatedAt_Id_Covering");
+
+            entity.HasIndex(e => e.Title)
+                .IncludeProperties(e => new { e.CreatedAt, e.ClickCount, e.IsActive, e.OwnerUserId })
+                .HasDatabaseName("IX_ShortLinks_Title_Covering");
+
             entity.HasIndex(e => e.IsActive);
-            entity.HasIndex(e => e.OwnerUserId);
 
             entity.HasOne(e => e.OwnerUser)
                 .WithMany(u => u.ShortLinks)

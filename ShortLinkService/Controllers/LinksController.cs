@@ -139,7 +139,7 @@ public class LinksController : ControllerBase
     }
 
     /// <summary>
-    /// [Công khai - Khách vãng lai] Rút gọn URL nhanh không cần đăng nhập (chỉ sinh mã ngẫu nhiên, tự hết hạn sau 7 ngày, có giới hạn Rate Limiting)
+    /// [Công khai - Khách vãng lai] Rút gọn URL nhanh không cần đăng nhập (chỉ sinh mã ngẫu nhiên, tự hết hạn sau 3 ngày, có giới hạn Rate Limiting)
     /// </summary>
     [HttpPost("public")]
     [AllowAnonymous]

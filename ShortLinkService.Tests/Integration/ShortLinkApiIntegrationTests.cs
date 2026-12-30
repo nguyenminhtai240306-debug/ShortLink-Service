@@ -1,6 +1,8 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using ShortLinkService.DTOs;
 using ShortLinkService.Services;
 
@@ -381,5 +383,187 @@ public class ShortLinkApiIntegrationTests : IClassFixture<CustomWebApplicationFa
         {
             foreach (var c in createdClients) c.Dispose();
         }
+    }
+
+    [Fact]
+    public async Task HealthCheckEndpoint_Returns200HealthyStatus()
+    {
+        using var anon = CreateAnonymousClient();
+        var resp = await anon.GetAsync("/health");
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var body = await resp.Content.ReadAsStringAsync();
+        Assert.Contains("\"status\":\"Healthy\"", body);
+        Assert.Contains("\"database\":\"Connected\"", body);
+    }
+
+    [Fact]
+    public async Task RedirectFailure_ReturnsFriendlyHtmlForBrowser_AndJsonForApiClient()
+    {
+        var (ownerClient, _) = await CreateRegisteredUserClientAsync($"err_{Guid.NewGuid():N}"[..16]);
+        using var _o = ownerClient;
+
+        var createResp = await ownerClient.PostAsJsonAsync("/api/links", new CreateShortLinkRequest
+        {
+            OriginalUrl = "https://example.com/paused-test",
+            ShortCode = "paused-html-1"
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = (await createResp.Content.ReadFromJsonAsync<ShortLinkResponse>())!;
+        Assert.Equal(HttpStatusCode.OK, (await ownerClient.PatchAsync($"/api/links/{created.Id}/toggle", null)).StatusCode);
+
+        // 1. Trình duyệt (Accept: text/html) mở mã không tồn tại -> 404 HTML có nút Quay về trang chủ
+        using var browserClient = CreateAnonymousClient();
+        browserClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
+
+        var notFoundHtml = await browserClient.GetAsync("/khong-ton-tai-html");
+        Assert.Equal(HttpStatusCode.NotFound, notFoundHtml.StatusCode);
+        Assert.Contains("text/html", notFoundHtml.Content.Headers.ContentType?.MediaType ?? string.Empty);
+        var notFoundBody = await notFoundHtml.Content.ReadAsStringAsync();
+        Assert.Contains("Quay về trang chủ", notFoundBody);
+        Assert.Contains("href=\"/\"", notFoundBody);
+
+        // 2. Trình duyệt mở link đang tạm ngưng -> 410 Gone HTML có nút Quay về trang chủ
+        var pausedHtml = await browserClient.GetAsync("/paused-html-1");
+        Assert.Equal(HttpStatusCode.Gone, pausedHtml.StatusCode);
+        Assert.Contains("text/html", pausedHtml.Content.Headers.ContentType?.MediaType ?? string.Empty);
+        var pausedBody = await pausedHtml.Content.ReadAsStringAsync();
+        Assert.Contains("Quay về trang chủ", pausedBody);
+
+        // 3. API client (Accept: application/json) -> vẫn trả JSON gọn
+        using var apiClient = CreateAnonymousClient();
+        apiClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        var apiNotFound = await apiClient.GetAsync("/khong-ton-tai-json");
+        Assert.Equal(HttpStatusCode.NotFound, apiNotFound.StatusCode);
+        Assert.Contains("application/json", apiNotFound.Content.Headers.ContentType?.MediaType ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task SeparatedStaticAssets_IndexCssAndJs_AreServedProperly()
+    {
+        using var anon = CreateAnonymousClient();
+
+        var htmlResp = await anon.GetAsync("/");
+        var cssResp = await anon.GetAsync("/css/styles.css");
+        var jsResp = await anon.GetAsync("/js/app.js");
+
+        Assert.Equal(HttpStatusCode.OK, htmlResp.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, cssResp.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, jsResp.StatusCode);
+
+        var html = await htmlResp.Content.ReadAsStringAsync();
+        Assert.Contains("/css/styles.css", html);
+        Assert.Contains("/js/app.js", html);
+    }
+
+    [Fact]
+    public async Task AuthEndpoints_RateLimiting_Returns429WhenLimitExceeded()
+    {
+        using var limitedFactory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["RateLimiting:AuthPermitLimit"] = "2"
+                });
+            });
+        });
+
+        using var client = limitedFactory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = true
+        });
+
+        var payload = new LoginRequest { Identifier = "nobody", Password = "wrong-password" };
+        var r1 = await client.PostAsJsonAsync("/api/auth/login", payload);
+        var r2 = await client.PostAsJsonAsync("/api/auth/login", payload);
+        var r3 = await client.PostAsJsonAsync("/api/auth/login", payload);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, r1.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, r2.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, r3.StatusCode);
+        Assert.True(r3.Headers.Contains("Retry-After"));
+        var body429 = await r3.Content.ReadAsStringAsync();
+        Assert.Contains("\"retryAfterSeconds\":", body429);
+    }
+
+    [Fact]
+    public async Task Redirect_BrowserPrefetchOrPrerender_DoesNotCountClick_AndRealClickUpdatesSummaryImmediately()
+    {
+        var (ownerClient, _) = await CreateRegisteredUserClientAsync($"pf_{Guid.NewGuid():N}"[..16]);
+        using var _o = ownerClient;
+
+        var createResp = await ownerClient.PostAsJsonAsync("/api/links", new CreateShortLinkRequest
+        {
+            OriginalUrl = "https://example.com/prefetch-target",
+            ShortCode = "prefetch-check-1"
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = (await createResp.Content.ReadFromJsonAsync<ShortLinkResponse>())!;
+
+        // Nạp sẵn Summary vào MemoryCache trước khi click
+        var summaryBefore = await ownerClient.GetFromJsonAsync<ShortLinkSummaryResponse>("/api/links/summary");
+        Assert.Equal(0, summaryBefore!.TotalClicks);
+
+        // 1. Giả lập Chrome/Edge dán link vào thanh địa chỉ chưa Enter (Sec-Purpose: prefetch;prerender)
+        using var prefetchClient = CreateAnonymousClient();
+        using var req1 = new HttpRequestMessage(HttpMethod.Get, "/prefetch-check-1");
+        req1.Headers.Add("Sec-Purpose", "prefetch;prerender");
+        var resp1 = await prefetchClient.SendAsync(req1);
+        Assert.Equal(HttpStatusCode.NoContent, resp1.StatusCode);
+
+        using var req2 = new HttpRequestMessage(HttpMethod.Get, "/prefetch-check-1");
+        req2.Headers.Add("Purpose", "prefetch");
+        var resp2 = await prefetchClient.SendAsync(req2);
+        Assert.Equal(HttpStatusCode.NoContent, resp2.StatusCode);
+
+        // Kiểm tra lượt click vẫn là 0 (không bị cộng click ảo!)
+        var statsAfterPrefetch = await ownerClient.GetFromJsonAsync<ShortLinkStatsResponse>($"/api/links/{created.Id}/stats");
+        Assert.Equal(0, statsAfterPrefetch!.TotalClicks);
+
+        // 2. Truy cập thật -> 302 Found và đếm ĐÚNG 1 lượt click + Summary cập nhật NGAY LẬP TỨC (không bị trễ cache 10s!)
+        using var realClient = CreateAnonymousClient();
+        var realResp = await realClient.GetAsync("/prefetch-check-1");
+        Assert.Equal(HttpStatusCode.Found, realResp.StatusCode);
+
+        var statsAfterReal = await ownerClient.GetFromJsonAsync<ShortLinkStatsResponse>($"/api/links/{created.Id}/stats");
+        Assert.Equal(1, statsAfterReal!.TotalClicks);
+
+        var summaryAfter = await ownerClient.GetFromJsonAsync<ShortLinkSummaryResponse>("/api/links/summary");
+        Assert.Equal(1, summaryAfter!.TotalClicks);
+        Assert.Equal("prefetch-check-1", summaryAfter.TopLinkCode);
+        Assert.Equal(1, summaryAfter.TopLinkClicks);
+    }
+
+    [Fact]
+    public async Task SingleActiveSession_LoginOnNewDevice_KicksOutOldSessionImmediately()
+    {
+        var username = $"single_{Guid.NewGuid():N}"[..16];
+        var (device1, _) = await CreateRegisteredUserClientAsync(username);
+        using var _d1 = device1;
+
+        // Thiết bị 1 đang đăng nhập bình thường -> 200 OK
+        Assert.Equal(HttpStatusCode.OK, (await device1.GetAsync("/api/auth/me")).StatusCode);
+
+        // Thiết bị 2 đăng nhập bằng CÙNG tài khoản đó -> 200 OK
+        using var device2 = CreateAnonymousClient();
+        var login2 = await device2.PostAsJsonAsync("/api/auth/login", new LoginRequest
+        {
+            Identifier = username,
+            Password = "Password123!"
+        });
+        Assert.Equal(HttpStatusCode.OK, login2.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await device2.GetAsync("/api/auth/me")).StatusCode);
+
+        // Thiết bị 1 ngay lập tức bị đuổi ra -> 401 Unauthorized kèm mã SESSION_REPLACED
+        var kickedMe = await device1.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, kickedMe.StatusCode);
+        var kickedBody = await kickedMe.Content.ReadAsStringAsync();
+        Assert.Contains("\"code\":\"SESSION_REPLACED\"", kickedBody);
+
+        // Thiết bị 2 vẫn hoạt động bình thường
+        Assert.Equal(HttpStatusCode.OK, (await device2.GetAsync("/api/links/paged")).StatusCode);
     }
 }

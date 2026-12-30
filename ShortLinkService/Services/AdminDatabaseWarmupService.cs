@@ -54,9 +54,17 @@ public class AdminDatabaseWarmupService : BackgroundService
                 return;
             }
 
-            // 1. Làm nóng Connection Pool + nạp sẵn KPI Summary Admin vào IMemoryCache (quét Covering Index ClickCount)
-            var adminContext = new UserContext(0, IsAdmin: true);
+            // 1. Làm nóng Connection Pool + nạp sẵn KPI Summary cho cả 2 chế độ xem của Admin ("Tất cả User" và "Chỉ của tôi")
+            var adminId = await db.Users.AsNoTracking()
+                .Where(u => u.Role == ShortLinkService.Entities.UserRoles.Admin)
+                .Select(u => u.Id)
+                .FirstOrDefaultAsync(stoppingToken);
+            var adminContext = new UserContext(adminId, IsAdmin: true);
             await linkService.GetSummaryAsync(adminContext, onlyMine: false);
+            if (adminId > 0)
+            {
+                await linkService.GetSummaryAsync(adminContext, onlyMine: true);
+            }
 
             // 2. Làm nóng các B-Tree Index tìm kiếm cho Admin (ShortCode, Title, OriginalHost, CreatedAt)
             _ = await db.ShortLinks.AsNoTracking()

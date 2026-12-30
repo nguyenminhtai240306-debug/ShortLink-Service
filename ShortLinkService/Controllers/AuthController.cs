@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using ShortLinkService.DTOs;
 using ShortLinkService.Entities;
 using ShortLinkService.Services;
@@ -12,20 +13,24 @@ namespace ShortLinkService.Controllers;
 public class AuthController : ControllerBase
 {
     private readonly IAuthService _authService;
+    private readonly IActiveSessionRegistry _sessionRegistry;
 
-    public AuthController(IAuthService authService)
+    public AuthController(IAuthService authService, IActiveSessionRegistry sessionRegistry)
     {
         _authService = authService;
+        _sessionRegistry = sessionRegistry;
     }
 
     /// <summary>
-    /// Đăng ký tài khoản người dùng mới (vai trò mặc định: User) và khởi tạo Session đăng nhập
+    /// Đăng ký tài khoản người dùng mới (vai trò mặc định: User) và khởi tạo Session đăng nhập (có Rate Limiting chống spam)
     /// </summary>
     [HttpPost("register")]
     [AllowAnonymous]
+    [EnableRateLimiting("AuthLimit")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<AuthResponse>> Register([FromBody] RegisterRequest request)
     {
         var result = await _authService.RegisterAsync(request);
@@ -34,18 +39,20 @@ public class AuthController : ControllerBase
             return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
         }
 
-        SessionAuthHelper.SignIn(HttpContext.Session, result.Data!.User);
+        SessionAuthHelper.SignIn(HttpContext.Session, result.Data!.User, _sessionRegistry);
         return StatusCode(StatusCodes.Status201Created, result.Data);
     }
 
     /// <summary>
-    /// Đăng nhập bằng Username hoặc Email để khởi tạo phiên Session (Cookie HttpOnly)
+    /// Đăng nhập bằng Username hoặc Email để khởi tạo phiên Session (Cookie HttpOnly, đuổi phiên cũ nếu tài khoản đang đăng nhập nơi khác)
     /// </summary>
     [HttpPost("login")]
     [AllowAnonymous]
+    [EnableRateLimiting("AuthLimit")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<AuthResponse>> Login([FromBody] LoginRequest request)
     {
         var result = await _authService.LoginAsync(request);
@@ -54,7 +61,7 @@ public class AuthController : ControllerBase
             return StatusCode(result.StatusCode, new { message = result.ErrorMessage });
         }
 
-        SessionAuthHelper.SignIn(HttpContext.Session, result.Data!.User);
+        SessionAuthHelper.SignIn(HttpContext.Session, result.Data!.User, _sessionRegistry);
         return Ok(result.Data);
     }
 
@@ -66,7 +73,7 @@ public class AuthController : ControllerBase
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public IActionResult Logout()
     {
-        SessionAuthHelper.SignOut(HttpContext);
+        SessionAuthHelper.SignOut(HttpContext, _sessionRegistry);
         return NoContent();
     }
 

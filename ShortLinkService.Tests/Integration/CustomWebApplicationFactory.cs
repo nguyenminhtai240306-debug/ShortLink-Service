@@ -21,7 +21,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Redis:Enabled"] = "false"
+                ["Redis:Enabled"] = "false",
+                ["RateLimiting:AuthPermitLimit"] = "1000"
             });
         });
 

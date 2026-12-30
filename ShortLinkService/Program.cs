@@ -1,9 +1,12 @@
+using System.IO.Compression;
 using System.Threading.RateLimiting;
 using FluentValidation;
 using FluentValidation.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Models;
 using Serilog;
@@ -11,6 +14,7 @@ using ShortLinkService.Data;
 using ShortLinkService.Entities;
 using ShortLinkService.Services;
 
+var appStartedAtUtc = DateTime.UtcNow;
 var builder = WebApplication.CreateBuilder(args);
 
 // 0. Logging với Serilog (đọc cấu hình từ appsettings.json: Console + File theo ngày)
@@ -18,6 +22,24 @@ builder.Host.UseSerilog((context, services, configuration) =>
     configuration
         .ReadFrom.Configuration(context.Configuration)
         .ReadFrom.Services(services));
+
+// 0.5. Nén phản hồi HTTP (Brotli + Gzip) giúp giảm ~75-80% dung lượng tải trang HTML/CSS/JS và JSON API
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(new[]
+    {
+        "application/json",
+        "application/javascript",
+        "text/css",
+        "text/html",
+        "image/svg+xml"
+    });
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(options => options.Level = CompressionLevel.Fastest);
+builder.Services.Configure<GzipCompressionProviderOptions>(options => options.Level = CompressionLevel.Fastest);
 
 // 1. Database (EF Core + MS SQL Server)
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -55,6 +77,7 @@ builder.Services.AddSession(options =>
     options.IdleTimeout = TimeSpan.FromMinutes(sessionTimeoutMinutes > 0 ? sessionTimeoutMinutes : 720);
 });
 
+builder.Services.AddSingleton<IActiveSessionRegistry, InMemoryActiveSessionRegistry>();
 builder.Services
     .AddAuthentication(SessionAuthDefaults.AuthenticationScheme)
     .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(
@@ -62,28 +85,55 @@ builder.Services
 
 builder.Services.AddAuthorization();
 
-// 3.5. Rate Limiting chống spam cho API rút gọn nhanh của khách vãng lai (15 lượt/phút mỗi IP)
+// 3.5. Rate Limiting chống spam rút gọn nhanh (khách vãng lai) và chống brute-force Đăng nhập / Đăng ký
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.OnRejected = async (context, token) =>
     {
-        context.HttpContext.Response.ContentType = "application/json";
-        await context.HttpContext.Response.WriteAsJsonAsync(new
+        var retryAfterSeconds = 60;
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter) && retryAfter.TotalSeconds > 0)
         {
-            message = "Bạn đang rút gọn quá nhanh. Vui lòng thử lại sau 1 phút hoặc đăng nhập tài khoản."
-        }, token);
+            retryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+        }
+
+        context.HttpContext.Response.Headers["Retry-After"] = retryAfterSeconds.ToString();
+        context.HttpContext.Response.ContentType = "application/json; charset=utf-8";
+        var isAuthEndpoint = context.HttpContext.Request.Path.StartsWithSegments("/api/auth");
+        var message = isAuthEndpoint
+            ? $"Bạn thao tác đăng nhập/đăng ký quá nhiều lần. Vui lòng thử lại sau {retryAfterSeconds} giây."
+            : $"Bạn đang rút gọn quá nhanh. Vui lòng thử lại sau {retryAfterSeconds} giây hoặc đăng nhập tài khoản.";
+
+        await context.HttpContext.Response.WriteAsJsonAsync(new { message, retryAfterSeconds }, token);
     };
 
     options.AddPolicy("PublicShorten", httpContext =>
-        RateLimitPartition.GetFixedWindowLimiter(
+    {
+        var config = httpContext.RequestServices.GetRequiredService<IConfiguration>();
+        var limit = config.GetValue("RateLimiting:PublicShortenPermitLimit", 15);
+        return RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             factory: _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = 15,
+                PermitLimit = limit > 0 ? limit : 15,
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
-            }));
+            });
+    });
+
+    options.AddPolicy("AuthLimit", httpContext =>
+    {
+        var config = httpContext.RequestServices.GetRequiredService<IConfiguration>();
+        var limit = config.GetValue("RateLimiting:AuthPermitLimit", 10);
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = limit > 0 ? limit : 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            });
+    });
 });
 
 // 4. CORS (hỗ trợ gửi kèm Cookie Session khi cần)
@@ -115,9 +165,43 @@ var app = builder.Build();
 // Tự động khởi tạo tài khoản Admin mặc định nếu chưa có
 await AdminSeeder.SeedDefaultAdminAsync(app.Services);
 
+// Global Exception Handler: bắt mọi lỗi chưa xử lý, ghi log Serilog và luôn trả JSON gọn sạch (không lộ stack trace)
+app.UseExceptionHandler(exceptionApp =>
+{
+    exceptionApp.Run(async context =>
+    {
+        var exceptionFeature = context.Features.Get<IExceptionHandlerPathFeature>();
+        if (exceptionFeature?.Error is not null)
+        {
+            Log.Error(
+                exceptionFeature.Error,
+                "Lỗi hệ thống chưa xử lý tại {Path} (TraceId={TraceId})",
+                exceptionFeature.Path,
+                context.TraceIdentifier);
+        }
+
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsJsonAsync(new
+        {
+            message = "Hệ thống đang gặp sự cố tạm thời. Vui lòng thử lại sau.",
+            traceId = context.TraceIdentifier
+        });
+    });
+});
+
+// Header bảo mật cơ bản cho mọi phản hồi HTTP
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    await next();
+});
+
+app.UseResponseCompression();
 app.UseCors("AllowAll");
 
-// Phục vụ giao diện Frontend tại wwwroot/index.html
+// Phục vụ giao diện Frontend tách riêng tại wwwroot/ (index.html, css/styles.css, js/app.js)
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
@@ -130,6 +214,33 @@ app.UseRateLimiter();
 app.UseSession();
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Health Check Endpoint (công khai - phục vụ Docker / giám sát trạng thái Server & Database)
+app.MapGet("/health", async (AppDbContext db, IConfiguration config) =>
+{
+    var dbConnected = false;
+    try
+    {
+        dbConnected = await db.Database.CanConnectAsync();
+    }
+    catch
+    {
+        dbConnected = false;
+    }
+
+    var payload = new
+    {
+        status = dbConnected ? "Healthy" : "Unhealthy",
+        timestampUtc = DateTime.UtcNow,
+        uptimeSeconds = (long)(DateTime.UtcNow - appStartedAtUtc).TotalSeconds,
+        database = dbConnected ? "Connected" : "Disconnected",
+        redisEnabled = config.GetValue("Redis:Enabled", true)
+    };
+
+    return dbConnected
+        ? Results.Ok(payload)
+        : Results.Json(payload, statusCode: StatusCodes.Status503ServiceUnavailable);
+}).AllowAnonymous();
 
 // Configure Swagger (chỉ cho phép Admin đã đăng nhập Session truy cập)
 if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))

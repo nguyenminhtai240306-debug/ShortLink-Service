@@ -5,7 +5,8 @@ public record CachedShortLink(
     string ShortCode,
     string OriginalUrl,
     bool IsActive,
-    DateTime? ExpiresAt);
+    DateTime? ExpiresAt,
+    int? OwnerUserId = null);
 
 public interface IShortLinkCache
 {

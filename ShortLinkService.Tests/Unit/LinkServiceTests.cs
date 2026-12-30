@@ -362,4 +362,79 @@ public class LinkServiceTests
         Assert.Equal(0, userBByHost.TotalItems);
         Assert.Equal(0, userBByTitle.TotalItems);
     }
+
+    [Fact]
+    public async Task GetPagedAsync_ReverseOffsetOnSecondHalf_ReturnsExactSameDescendingOrder()
+    {
+        var (service, db, _) = CreateSut();
+        await using var _ = db;
+
+        var baseTime = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        for (int i = 1; i <= 25; i++)
+        {
+            db.ShortLinks.Add(new ShortLink
+            {
+                ShortCode = $"rev-{i:D2}",
+                OriginalUrl = $"https://example.com/{i}",
+                OwnerUserId = UserA.UserId,
+                ClickCount = i * 5,
+                CreatedAt = baseTime.AddMinutes(i)
+            });
+        }
+        await db.SaveChangesAsync();
+
+        // 25 dòng, 10 dòng/trang -> Trang 1 (25..16), Trang 2 (15..06), Trang 3 (05..01, dùng Reverse-Offset!)
+        var page1 = await service.GetPagedAsync("http://localhost:5022", UserA, page: 1, pageSize: 10, sort: "newest");
+        var page2 = await service.GetPagedAsync("http://localhost:5022", UserA, page: 2, pageSize: 10, sort: "newest");
+        var page3 = await service.GetPagedAsync("http://localhost:5022", UserA, page: 3, pageSize: 10, sort: "newest");
+
+        Assert.Equal(new[] { "rev-25", "rev-24", "rev-23", "rev-22", "rev-21", "rev-20", "rev-19", "rev-18", "rev-17", "rev-16" },
+            page1.Items.Select(x => x.ShortCode).ToArray());
+        Assert.Equal(new[] { "rev-15", "rev-14", "rev-13", "rev-12", "rev-11", "rev-10", "rev-09", "rev-08", "rev-07", "rev-06" },
+            page2.Items.Select(x => x.ShortCode).ToArray());
+        Assert.Equal(new[] { "rev-05", "rev-04", "rev-03", "rev-02", "rev-01" },
+            page3.Items.Select(x => x.ShortCode).ToArray());
+
+        // Kiểm tra thêm với sort=most_clicks ở trang cuối
+        var clicksLastPage = await service.GetPagedAsync("http://localhost:5022", UserA, page: 3, pageSize: 10, sort: "most_clicks");
+        Assert.Equal(new[] { "rev-05", "rev-04", "rev-03", "rev-02", "rev-01" },
+            clicksLastPage.Items.Select(x => x.ShortCode).ToArray());
+    }
+
+    [Fact]
+    public async Task AdminScopeSeparation_AllUsersShowsOnlyUsers_AndOnlyMineShowsOnlyAdmin()
+    {
+        var (service, db, _) = CreateSut();
+        await using var _ = db;
+
+        db.ShortLinks.AddRange(
+            new ShortLink { ShortCode = "admin-only-1", OriginalUrl = "https://example.com/admin", OwnerUserId = Admin.UserId, ClickCount = 500 },
+            new ShortLink { ShortCode = "user-a-1", OriginalUrl = "https://example.com/user-a", OwnerUserId = UserA.UserId, ClickCount = 20 },
+            new ShortLink { ShortCode = "guest-link-1", OriginalUrl = "https://example.com/guest", OwnerUserId = null, ClickCount = 5 }
+        );
+        await db.SaveChangesAsync();
+
+        // Admin xem "Tất cả User" (onlyMine = false) -> CHỈ thấy link của User & khách, KHÔNG thấy link của Admin
+        var allUsersPaged = await service.GetPagedAsync("http://localhost:5022", Admin, onlyMine: false);
+        var allUsersSummary = await service.GetSummaryAsync(Admin, onlyMine: false);
+
+        Assert.Equal(2, allUsersPaged.TotalItems);
+        Assert.DoesNotContain(allUsersPaged.Items, x => x.ShortCode == "admin-only-1");
+        Assert.Contains(allUsersPaged.Items, x => x.ShortCode == "user-a-1");
+        Assert.Contains(allUsersPaged.Items, x => x.ShortCode == "guest-link-1");
+        Assert.Equal(2, allUsersSummary.TotalLinks);
+        Assert.Equal(25, allUsersSummary.TotalClicks);
+        Assert.Equal("user-a-1", allUsersSummary.TopLinkCode);
+
+        // Admin xem "Chỉ của tôi" (onlyMine = true) -> CHỈ thấy link của chính Admin
+        var onlyMinePaged = await service.GetPagedAsync("http://localhost:5022", Admin, onlyMine: true);
+        var onlyMineSummary = await service.GetSummaryAsync(Admin, onlyMine: true);
+
+        Assert.Equal(1, onlyMinePaged.TotalItems);
+        Assert.Single(onlyMinePaged.Items);
+        Assert.Equal("admin-only-1", onlyMinePaged.Items[0].ShortCode);
+        Assert.Equal(1, onlyMineSummary.TotalLinks);
+        Assert.Equal(500, onlyMineSummary.TotalClicks);
+        Assert.Equal("admin-only-1", onlyMineSummary.TopLinkCode);
+    }
 }
